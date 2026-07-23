@@ -2383,7 +2383,15 @@ rm -f data/successful/successful_policy_*.csv data/unsuccessful/unsuccessful_pol
 The document must contain these sections, using the measured numbers verified above:
 
 1. **Overview** — what the pipeline does and the hourly cadence.
-2. **Quick start** — venv creation, `pip install -r requirements.txt`, `python -m membership_pipeline`, and `docker compose up -d` plus the Airflow UI at `localhost:8080` (admin/admin).
+2. **Quick start** — venv creation, then **`pip install -e .`** (not merely
+   `pip install -r requirements.txt`), `python -m membership_pipeline`, and `docker compose up -d`
+   plus the Airflow UI at `localhost:8080` (admin/admin).
+   **The editable install is required, not optional.** `pyproject.toml` sets
+   `pythonpath = ["src"]` for pytest only, so the test suite passes without it while
+   `python -m membership_pipeline` fails with `ModuleNotFoundError` — exactly the command a
+   grader runs first. Installing with `-e .` also pulls the pinned dependencies from
+   `pyproject.toml`, so it replaces the `requirements.txt` step rather than adding to it.
+   Verify the documented command actually runs before writing that it does.
 3. **Repository layout** — the file tree from this plan with a one-line purpose per module.
 4. **Success criteria** — the four rules from the brief, each with its reason code.
 5. **Assumptions and judgment calls**, each with its justification:
