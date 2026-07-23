@@ -9,3 +9,8 @@ CLAUDE.md
 # Local credentials and Docker Compose overrides. Commit .env.example only.
 .env
 **/.env
+
+# Python test/build artifacts.
+__pycache__/
+*.py[cod]
+.pytest_cache/
