@@ -529,9 +529,13 @@ audit table. Recorded here so the omissions are legibly deliberate rather than o
 
 ---
 
-## Section 3 — design decisions
+## Section 3 — as built
 
-**Not yet built.** The decisions below are settled; the implementation follows.
+**Delivered.** Design 1's roles are applied to the running database and proven — 21 of 21 cases
+behave as designed, with every forbidden operation's real Postgres error captured. Design 2 ships
+a draw.io diagram, rendered PNGs, a Mermaid version that renders inline on GitHub, a detailed
+written design, and Terraform that is **validated but never applied** (53 resources; `fmt`, `init`
+and `validate` all pass, `apply` is impossible without a GCP project).
 
 ### Design 1 — database access strategy
 

@@ -159,8 +159,8 @@ why that reading is rejected.
 |---|---|---|
 | 1 | Section 1 — data pipeline | **Done.** 4,999 → 706 successful / 4,293 unsuccessful; 124 tests; Airflow DAG verified in Docker from a clean clone |
 | 2 | Section 2 — PostgreSQL database + ER diagram + SQL | **Done.** Dockerfile on `postgres:16`, 5 tables + totals view, deterministic seed (706 real members, 180,504 line items), both queries measured, Mermaid ER diagram |
-| 3 | Section 3 Design 1 — RBAC | Not started |
-| 4 | Section 3 Design 2 — GCP image-processing architecture | Not started |
+| 3 | Section 3 Design 1 — RBAC | **Done.** Group/login roles in `04_roles.sql`, applied on container init; 21/21 access cases proven against the live database |
+| 4 | Section 3 Design 2 — GCP image-processing architecture | **Done.** draw.io + PNG + Mermaid diagrams, detailed design doc, 53-resource Terraform validated (never applied) |
 
 ## PENDING CLEANUP — do this only after all four deliverables are done
 The user has decided (2026-07-23) to retire the AI-tooling scaffold before submission, but
