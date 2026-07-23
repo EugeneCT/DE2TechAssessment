@@ -3,6 +3,9 @@
 # an image, so code edits take effect without a rebuild.
 x-airflow-common: &airflow-common
   image: apache/airflow:2.10.5-python3.12
+  # Run as the host user (via AIRFLOW_UID from .env) instead of the image's baked-in
+  # uid 50000, so the containers can write to the bind-mounted ./logs and ./data dirs.
+  user: "${AIRFLOW_UID:-50000}:0"
   environment: &airflow-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
