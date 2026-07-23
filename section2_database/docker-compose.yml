@@ -13,10 +13,19 @@ services:
     volumes:
       - sales-db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "sales_admin", "-d", "sales"]
+      # pg_isready alone reports healthy too early: the official image starts a
+      # temporary server to run docker-entrypoint-initdb.d, and that server answers
+      # pg_isready while the seed is still loading. A client that trusted it would
+      # read an empty transaction_items, or hit "the database system is shutting
+      # down" when the temporary server stops. Querying seeded data instead means
+      # healthy cannot be reported until the schema and seed have both completed.
+      test:
+        - CMD-SHELL
+        - pg_isready -U sales_admin -d sales -q && psql -U sales_admin -d sales -tAc 'SELECT 1 FROM transaction_items LIMIT 1' | grep -q 1
       interval: 5s
-      timeout: 5s
-      retries: 10
+      timeout: 10s
+      retries: 20
+      start_period: 10s
 
 volumes:
   sales-db-data:

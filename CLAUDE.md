@@ -158,7 +158,7 @@ why that reading is rejected.
 | # | Deliverable | Status |
 |---|---|---|
 | 1 | Section 1 — data pipeline | **Done.** 4,999 → 706 successful / 4,293 unsuccessful; 124 tests; Airflow DAG verified in Docker from a clean clone |
-| 2 | Section 2 — PostgreSQL database + ER diagram + SQL | Not started |
+| 2 | Section 2 — PostgreSQL database + ER diagram + SQL | **Done.** Dockerfile on `postgres:16`, 5 tables + totals view, deterministic seed (706 real members, 180,504 line items), both queries measured, Mermaid ER diagram |
 | 3 | Section 3 Design 1 — RBAC | Not started |
 | 4 | Section 3 Design 2 — GCP image-processing architecture | Not started |
 
