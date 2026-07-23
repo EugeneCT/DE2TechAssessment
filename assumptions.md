@@ -469,21 +469,33 @@ consumer-side timer.
 
 ## Section 2 — proposed, not yet built
 
-These follow from Section 1's findings and Section 3's requirements. **None is implemented; all
-are open to your decision.** The ER diagram and full reasoning are in the design page shared
-separately.
+These follow from Section 1's findings and Section 3's requirements. **Not yet implemented**, but
+the decisions below are settled unless noted.
 
-| # | Assumption | Forced by |
+| # | Assumption | Forced by / decided |
 |---|---|---|
-| S2.1 | Surrogate `member_id` primary key; `membership_id` is an indexed non-unique attribute | A6 — the ID collides |
-| S2.2 | `transactions.status` enum exists | Section 3 grants Logistics `UPDATE` on it; without it there is nothing to grant |
+| S2.1 | Surrogate `member_id` primary key; `membership_id` is an indexed **non-unique** attribute | A6 — the ID collides, so a unique index fails on the 706th insert |
+| S2.2 | `transactions.status` exists | Section 3 grants Logistics `UPDATE` on it; without it there is nothing to grant |
 | S2.3 | Items are soft-deleted (`is_active`), FK `ON DELETE RESTRICT` | Section 3 lets Sales "remove old items"; a hard delete orphans historical line items |
 | S2.4 | Line items snapshot `unit_price` and `unit_weight_kg` at time of sale | `items.cost` is mutable; otherwise "top 10 members by spending" reprices history |
 | S2.5 | Transaction totals are derived through a view, not stored | A stored total can drift from its own line items |
 | S2.6 | `email` is unique on `members` | All 4,999 source emails are distinct |
-| S2.7 | Money as `NUMERIC(12,2)` | **Awaiting your confirmation** |
-| S2.8 | "Most frequently bought" means units sold | **Awaiting your confirmation** — ranks differently from orders-containing |
-| S2.9 | Seed data is generated so the two analyst queries return rows | **Awaiting your confirmation** — the brief supplies no sales data |
+| S2.7 | Money as `NUMERIC(12,2)`, single implied currency | Never float for money. No currency column — it would hold one value in every row |
+| S2.8 | "Most frequently bought" = units sold (`SUM(quantity)`) | Both readings reported side by side, sorted by units, so the ambiguity is retired rather than hidden |
+| S2.9 | Deterministic seed data is generated | **Decided.** The brief supplies no sales data, so without it both required queries ship untested and return nothing. Fixed seed, in `seed.sql` separate from the DDL |
+| S2.10 | `members.status` (member lifecycle) and `members.joined_at` are added | **Decided.** "Analysis on the sales and membership status" is the one brief clause with no column behind it. `joined_at` comes from the Section 1 batch id, so nothing is fabricated |
+| S2.11 | Only the **706 successful** applicants load; the 4,293 rejects stay as Section 1 files | **Decided.** The brief sends only successful applications to storage. Hedge: `status` is `TEXT` + `CHECK`, not a Postgres `ENUM`, so admitting `'rejected'` and loading all 4,999 later is a one-statement migration |
+| S2.12 | "Spending" counts `status = 'completed'` transactions only | **Decided.** A pending or cancelled order is not money spent; without the filter the leaderboard changes whenever anyone cancels. The unfiltered variant ships as a commented line |
+| S2.13 | **Items carry an explicit `sku`**, unique, as the catalogue natural key | **Decided.** The brief supplies no SKU, so the alternative was to make `(item_name, manufacturer_id)` unique — which blocks legitimate pack-size or colour variants. An SKU is what real catalogues use: variants get their own row, and duplicate rows can no longer silently split the required top-3 query. SKUs are generated with the seed data |
+
+**No payment or shipment tables.** Neither word appears anywhere in the brief — every apparent
+match is inside "member*ship*" or "relation*ship*". Payment would add a tender record nothing asks
+for ("spending" is `SUM(line_price)`; cancelled-order exclusion is `transactions.status`), and a
+shipment table would have to invent every column, since Section 1 supplies no address. Logistics'
+"update the table for completed transactions" is answered more literally, and more tightly, by
+`GRANT UPDATE (status, completed_at) ON transactions` — a column-level grant that also proves
+Logistics cannot touch `member_id`. Also rejected: item categories, a price-history table, and an
+audit table. Recorded here so the omissions are legibly deliberate rather than overlooked.
 
 ---
 
