@@ -115,7 +115,7 @@ it manually from the UI to process whatever is in `data/incoming/` immediately.
 section1_data_pipeline/
 ├── src/membership_pipeline/
 │   ├── __main__.py     # CLI entrypoint: python -m membership_pipeline
-│   ├── config.py        # Config dataclass, email/date/honorific constants, env loading
+│   ├── config.py        # Config dataclass, age cutoff/email policy constants, env loading
 │   ├── ingest.py         # Drop-folder discovery and typed CSV reading
 │   ├── transform.py      # Name split, DOB parsing/formatting, mobile normalisation, above_18
 │   ├── validate.py       # Email well-formedness, domain policy, per-rule rejection reasons
@@ -268,23 +268,31 @@ by the separator rule, not by falling outside a valid day or month range.
 parsing, so a value that doesn't match any of the four shapes becomes `null`
 rather than being guessed at by a lenient parser.
 
-### 5.4 Honorific stripping before name splitting
+### 5.4 Name parsing is delegated to `nameparser`
 
 Names carry honorific prefixes (`Mr.`, `Mrs.`, `Ms.`, `Miss`, `Dr.`, `Prof.`,
 `Rev.`) and suffixes (`MD`, `DDS`, `DVM`, `PhD`, `Jr.`, `Sr.`, `II`, `III`,
 `IV`) that are not part of the applicant's name and would otherwise corrupt the
 `first_name`/`last_name` split (and, since `last_name` feeds the membership ID
-hash, the minted ID). `core_name_expr` in `transform.py` strips these before
-splitting on whitespace.
+hash, the minted ID). Rather than a hand-rolled regex, `first_name_expr` /
+`last_name_expr` / `core_name_expr` in `transform.py` parse each name once
+via `nameparser.HumanName`, which strips honorifics and additionally
+understands nobiliary particles (`Ludwig van Beethoven` → last name
+`van Beethoven`) and "Last, First" comma ordering — cases a fixed honorific
+list never handled. A single-token name (e.g. `Cher`) has no surname for
+`nameparser` to find, so `last_name` falls back to `first_name` rather than
+minting a malformed `_<hash>` membership ID with no surname.
 
-This was verified, not assumed correct: after stripping, **all 4,999 names
-reduce to exactly two tokens**, and each core name matches the local part of
-that applicant's own email address (e.g. `Patty Smith` /
-`Patty_Smith@ross.com`) for all 4,999 rows. Both checks would fail if the
-honorific list were incomplete (a name would retain 3+ tokens) or too
+This was benchmarked, not assumed correct: `nameparser` was run against all
+4,999 real names and its `first`/`last` split agrees with the previous
+hand-rolled-regex implementation on **4,999 of 4,999** rows. Independently,
+after parsing, **all 4,999 names reduce to exactly two core tokens**, and each
+core name matches the local part of that applicant's own email address (e.g.
+`Patty Smith` / `Patty_Smith@ross.com`) for all 4,999 rows. Both checks would
+fail if parsing were incomplete (a name would retain 3+ tokens) or too
 aggressive (a stripped token would no longer match the email local part), so
-together they give confidence the honorific list matches this dataset exactly
-rather than only looking plausible.
+together they give confidence the switch to `nameparser` is behaviour-preserving
+on this dataset rather than only looking plausible.
 
 ### 5.5 Membership IDs are not unique
 

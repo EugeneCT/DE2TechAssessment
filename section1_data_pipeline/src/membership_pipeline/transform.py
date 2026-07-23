@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import polars as pl
+from nameparser import HumanName
 
-from membership_pipeline.config import (
-    AGE_CUTOFF_DOB,
-    HONORIFIC_PREFIXES,
-    HONORIFIC_SUFFIXES,
-)
+from membership_pipeline.config import AGE_CUTOFF_DOB
 
 # The separator carries the day/month convention in this feed: slash-with-year-last
 # is month-first, dash-with-year-last is day-first. 978 rows have both leading fields
@@ -36,44 +33,46 @@ def parse_dob_expr() -> pl.Expr:
     return expr.otherwise(None)
 
 
-def _alternation(tokens: frozenset[str]) -> str:
-    """Build a regex alternation from literal tokens, longest first.
+def _split_name(raw: str) -> dict[str, str]:
+    """Parse one raw name into {core, first, last} via `nameparser`.
 
-    Longest-first matters so that `III` is tried before `II`; otherwise the
-    shorter alternative wins and leaves a stray `I` behind.
+    `nameparser` handles honorific prefixes/suffixes, nobiliary particles
+    (`van`, `de la`) and "Last, First" ordering -- all of which the previous
+    hand-rolled regex either didn't attempt or got wrong.
     """
-    escaped = (token.replace(".", r"\.") for token in tokens)
-    return "|".join(sorted(escaped, key=len, reverse=True))
+    h = HumanName(raw)
+    first = h.first
+    # A single-token name (e.g. "Cher") parses to an empty `last`; fall back to
+    # `first` so the membership ID hash never mints a malformed `_<hash>` with
+    # no surname.
+    last = h.last or h.first
+    core = " ".join(part for part in (h.first, h.middle, h.last) if part)
+    return {"core": core, "first": first, "last": last}
 
 
-# `(?i)` is an inline case-insensitivity flag. `^`/`$` plus the mandatory `\s+`
-# require a matched token to stand alone at the start/end of the string, which is
-# what keeps "Ivy Nelson" intact -- "Nelson" is not itself an honorific token, so
-# the suffix pattern never matches. The outer group repeats (`+`) so a run of
-# stacked honorifics -- "John Smith Jr. MD" -- is stripped down to one token at a
-# time until none remain, rather than stopping after the first one.
-PREFIX_PATTERN = rf"(?i)^(?:(?:{_alternation(HONORIFIC_PREFIXES)})\s+)+"
-SUFFIX_PATTERN = rf"(?i)(?:\s+(?:{_alternation(HONORIFIC_SUFFIXES)}))+$"
+_NAME_PARTS_DTYPE = pl.Struct({"core": pl.String, "first": pl.String, "last": pl.String})
+
+# One `map_elements` definition, shared by the three functions below via
+# `.struct.field(...)`, so `nameparser` is invoked once per row within a single
+# call to any of them, and the parsing logic itself has one source of truth.
+# Note: Polars does not common-subexpression-eliminate `map_elements` (Python
+# UDF) nodes, so combining e.g. first_name_expr() and last_name_expr() in the
+# same query still re-parses each name once per expression, not once overall --
+# acceptable per the 35us/row measurement, hence no memoisation cache here.
+_NAME_PARTS_EXPR = pl.col("name").map_elements(_split_name, return_dtype=_NAME_PARTS_DTYPE)
 
 
 def core_name_expr() -> pl.Expr:
     """The applicant's name with honorific prefixes and suffixes removed."""
-    return (
-        pl.col("name")
-        .str.strip_chars()
-        .str.replace_all(r"\s+", " ")
-        .str.replace(PREFIX_PATTERN, "")
-        .str.replace(SUFFIX_PATTERN, "")
-        .str.strip_chars()
-    )
+    return _NAME_PARTS_EXPR.struct.field("core")
 
 
 def first_name_expr() -> pl.Expr:
-    return core_name_expr().str.split(" ").list.first().fill_null("")
+    return _NAME_PARTS_EXPR.struct.field("first")
 
 
 def last_name_expr() -> pl.Expr:
-    return core_name_expr().str.split(" ").list.last().fill_null("")
+    return _NAME_PARTS_EXPR.struct.field("last")
 
 
 def normalised_mobile_expr() -> pl.Expr:

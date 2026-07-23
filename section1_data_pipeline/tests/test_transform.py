@@ -116,6 +116,24 @@ def test_empty_name_yields_empty_parts():
     assert split_one("   ") == ("", "")
 
 
+def test_nobiliary_particle_stays_with_the_surname():
+    assert split_one("Ludwig van Beethoven") == ("Ludwig", "van Beethoven")
+
+
+def test_multi_word_nobiliary_particle_stays_with_the_surname():
+    assert split_one("Maria de la Cruz") == ("Maria", "de la Cruz")
+
+
+def test_last_comma_first_ordering_is_understood():
+    assert split_one("Smith, John") == ("John", "Smith")
+
+
+def test_mononym_falls_back_to_first_name_as_last():
+    """A single-token name has no surname for nameparser to find; falling back
+    to the first name avoids minting a malformed `_<hash>` membership ID."""
+    assert split_one("Cher") == ("Cher", "Cher")
+
+
 def mobile_one(raw: str) -> str:
     df = pl.DataFrame({"mobile_no": [raw]}, schema={"mobile_no": pl.String})
     return df.select(normalised_mobile_expr().alias("m")).item()

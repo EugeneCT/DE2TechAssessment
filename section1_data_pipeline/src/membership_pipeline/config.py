@@ -11,9 +11,6 @@ from pathlib import Path
 # which is not *over* 18, so the last qualifying birth date is 2003-12-31.
 AGE_CUTOFF_DOB = date(2003, 12, 31)
 
-HONORIFIC_PREFIXES = frozenset({"mr.", "mrs.", "ms.", "miss", "dr.", "prof.", "rev."})
-HONORIFIC_SUFFIXES = frozenset({"md", "dds", "dvm", "phd", "jr.", "sr.", "ii", "iii", "iv"})
-
 # The brief's literal wording. Retained so the `literal` policy is runnable and its
 # result (zero successful applications) is reproducible rather than merely asserted.
 LITERAL_EMAIL_DOMAINS = ("emailprovider.com", "emailprovider.net")
