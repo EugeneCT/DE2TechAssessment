@@ -2392,6 +2392,11 @@ The document must contain these sections, using the measured numbers verified ab
    grader runs first. Installing with `-e .` also pulls the pinned dependencies from
    `pyproject.toml`, so it replaces the `requirements.txt` step rather than adding to it.
    Verify the documented command actually runs before writing that it does.
+   The Docker step must also tell the reader to create `.env` first —
+   `echo "AIRFLOW_UID=$(id -u)" > .env` — because the compose file runs every Airflow service
+   as `${AIRFLOW_UID:-50000}:0` and the bind-mounted `logs/` and `data/` directories are owned
+   by the host user. `.env.example` documents this; `.env` itself is git-ignored because the
+   value is host-specific. Skipping it produces a `PermissionError` on start.
 3. **Repository layout** — the file tree from this plan with a one-line purpose per module.
 4. **Success criteria** — the four rules from the brief, each with its reason code.
 5. **Assumptions and judgment calls**, each with its justification:
