@@ -62,3 +62,43 @@ def domain_allowed_expr(policy: str) -> pl.Expr:
     return pl.any_horizontal(
         *[domain.str.ends_with(f".{tld}") for tld in ALLOWED_TLDS]
     )
+
+
+MOBILE_DIGITS = 8
+
+REASON_CODES: tuple[str, ...] = (
+    "missing_name",
+    "dob_unparseable",
+    "mobile_not_8_digits",
+    "not_above_18",
+    "email_invalid_format",
+    "email_domain_not_allowed",
+)
+
+
+def _rule_expressions(policy: str) -> list[tuple[str, pl.Expr]]:
+    """(reason code, expression that is True when the row PASSES that rule)."""
+    return [
+        ("missing_name", pl.col("name").str.strip_chars().str.len_chars() > 0),
+        ("dob_unparseable", pl.col("dob_parsed").is_not_null()),
+        ("mobile_not_8_digits", pl.col("mobile_no").str.len_chars() == MOBILE_DIGITS),
+        ("not_above_18", pl.col("above_18")),
+        ("email_invalid_format", rfc_valid_email_expr()),
+        ("email_domain_not_allowed", domain_allowed_expr(policy)),
+    ]
+
+
+def add_rejection_reasons(df: pl.DataFrame, policy: str) -> pl.DataFrame:
+    """Add `rejection_reasons`: a ';'-joined list of every failed rule.
+
+    An empty string means the application succeeded. Reasons appear in the fixed
+    order of REASON_CODES so the output is stable and diffable.
+    """
+    rules = _rule_expressions(policy)
+    flags = [
+        pl.when(passes).then(pl.lit(None, dtype=pl.String)).otherwise(pl.lit(code))
+        for code, passes in rules
+    ]
+    return df.with_columns(
+        pl.concat_list(*flags).list.drop_nulls().list.join(";").alias("rejection_reasons")
+    )

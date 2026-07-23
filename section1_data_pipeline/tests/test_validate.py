@@ -101,3 +101,69 @@ def test_provider_allowlist_policy(address, expected):
 def test_unknown_policy_raises():
     with pytest.raises(ValueError, match="daydreaming"):
         domain_allowed_expr("daydreaming")
+
+
+from membership_pipeline.transform import add_derived_columns
+from membership_pipeline.validate import REASON_CODES, add_rejection_reasons
+
+RAW_COLUMNS = ("name", "email", "date_of_birth", "mobile_no")
+
+
+def reasons_for(name="Ada Lovelace", email="Ada_Lovelace@lin.com",
+                dob="1815-12-10", mobile="66551251", policy="tld") -> str:
+    df = pl.DataFrame(
+        {"name": [name], "email": [email], "date_of_birth": [dob], "mobile_no": [mobile]},
+        schema={c: pl.String for c in RAW_COLUMNS},
+    )
+    out = add_rejection_reasons(add_derived_columns(df), policy)
+    return out["rejection_reasons"][0]
+
+
+def test_fully_valid_row_has_no_reasons():
+    assert reasons_for() == ""
+
+
+def test_missing_name_is_rejected():
+    assert reasons_for(name="   ") == "missing_name"
+
+
+def test_unparseable_dob_is_rejected():
+    """Reported alongside not_above_18, since an unknown birthday is not provably over 18."""
+    assert reasons_for(dob="garbage") == "dob_unparseable;not_above_18"
+
+
+def test_short_mobile_is_rejected():
+    assert reasons_for(mobile="737931") == "mobile_not_8_digits"
+
+
+def test_spaced_eight_digit_mobile_is_accepted():
+    assert reasons_for(mobile="6655 1251") == ""
+
+
+def test_under_18_is_rejected():
+    assert reasons_for(dob="2004-01-01") == "not_above_18"
+
+
+def test_disallowed_domain_is_rejected():
+    assert reasons_for(email="William_Dixon@woodward-fuller.biz") == "email_domain_not_allowed"
+
+
+def test_malformed_email_reports_both_email_reasons():
+    assert reasons_for(email="broken") == "email_invalid_format;email_domain_not_allowed"
+
+
+def test_multiple_failures_accumulate_in_declared_order():
+    assert reasons_for(name="  ", mobile="123", dob="2010-05-05") == (
+        "missing_name;mobile_not_8_digits;not_above_18"
+    )
+
+
+def test_reason_codes_are_the_documented_six():
+    assert REASON_CODES == (
+        "missing_name",
+        "dob_unparseable",
+        "mobile_not_8_digits",
+        "not_above_18",
+        "email_invalid_format",
+        "email_domain_not_allowed",
+    )
