@@ -14,6 +14,7 @@ from airflow.decorators import dag, task
 
 from membership_pipeline.config import load_config
 from membership_pipeline.ingest import discover_input_files
+from membership_pipeline.ledger import file_checksum
 from membership_pipeline.pipeline import archive_inputs, run_batch
 
 logger = logging.getLogger(__name__)
@@ -51,16 +52,25 @@ def membership_applications():
         Reprocesses exactly the files `discover` saw -- not a fresh glob -- so a
         file landing after `discover` snapshotted the folder is left alone for the
         next run instead of being processed now and archived never.
+
+        `run_batch` also applies the already-processed ledger check here, so a
+        file that is a duplicate of an earlier batch contributes no rows even
+        though archiving itself waits for the `archive` task below.
         """
         config = load_config()
         paths = [Path(f) for f in batch["files"]]
         result = run_batch(batch["batch_id"], config, archive=False, paths=paths)
+        skipped_names = set(result.skipped_files)
         return {
             "batch_id": result.batch_id,
             "input_rows": result.input_rows,
             "successful_rows": result.successful_rows,
             "unsuccessful_rows": result.unsuccessful_rows,
             "files": batch["files"],
+            # Split by the same names `run_batch` just partitioned internally, so
+            # `archive` routes each file without re-deriving duplicate status.
+            "processed_files": [f for f in batch["files"] if Path(f).name not in skipped_names],
+            "skipped_files": [f for f in batch["files"] if Path(f).name in skipped_names],
         }
 
     @task
@@ -75,19 +85,39 @@ def membership_applications():
         return summary
 
     @task
-    def archive(summary: dict) -> list[str]:
-        """The commit point: only reached once outputs are written and reconciled."""
+    def archive(summary: dict) -> dict:
+        """The commit point: only reached once outputs are written and reconciled.
+
+        Processed files move to `archive/<batch-id>/`; files `process` skipped as
+        duplicates move to `duplicates/<batch-id>/` instead, so the drop folder
+        never accumulates them and an operator can see what was rejected and why.
+        """
         config = load_config()
-        expected = [Path(f) for f in summary["files"]]
-        paths = [p for p in expected if p.exists()]
-        for missing in set(expected) - set(paths):
-            logger.warning(
-                "Batch %s: expected input %s was not found at archive time; "
-                "its data was already published but it will not be archived",
-                summary["batch_id"], missing,
-            )
-        moved = archive_inputs(paths, config.archive_dir, summary["batch_id"])
-        return [str(p) for p in moved]
+
+        def existing(paths: list[str]) -> list[Path]:
+            candidates = [Path(p) for p in paths]
+            found = [p for p in candidates if p.exists()]
+            for missing in set(candidates) - set(found):
+                logger.warning(
+                    "Batch %s: expected input %s was not found at archive time; "
+                    "its data was already published but it will not be archived",
+                    summary["batch_id"], missing,
+                )
+            return found
+
+        processed = existing(summary["processed_files"])
+        skipped = existing(summary["skipped_files"])
+        # Recomputed here rather than threaded through XCom: this task runs as a
+        # separate process from `process`, and hashing a handful of drop-folder
+        # CSVs is cheap next to serialising checksums across the task boundary.
+        checksums = {p.name: file_checksum(p) for p in (*processed, *skipped)}
+
+        archived = archive_inputs(processed, checksums, config.archive_dir, summary["batch_id"])
+        duplicated = archive_inputs(skipped, checksums, config.duplicates_dir, summary["batch_id"])
+        return {
+            "archived": [str(p) for p in archived],
+            "duplicates": [str(p) for p in duplicated],
+        }
 
     archive(reconcile(process(discover())))
 

@@ -22,7 +22,7 @@ code does. *Evidence* is why. *If wrong* is the honest consequence. *Verify* rep
 | [A9](#a9--what-a-batch-is-and-what-a-re-run-does) | What a batch is, and what a re-run does | Decided |
 | [A10](#a10--nameless-rows-are-routed-not-discarded) | Nameless rows are routed, not discarded | Decided |
 | [A11](#a11--scheduling-and-batch-size) | Scheduling and batch size | Decided |
-| [A12](#a12--how-files-are-picked-up-and-what-we-assume-about-their-names) | How files are picked up; no naming convention assumed | Decided — 3 gaps noted |
+| [A12](#a12--how-files-are-picked-up-and-what-we-assume-about-their-names) | How files are picked up; no naming convention assumed | Decided — 2 of 3 gaps closed |
 | [S2](#section-2--proposed-not-yet-built) | Section 2 schema | **Proposed — awaiting your confirmation** |
 
 Baseline this document is written against: **4,999 input rows → 706 successful, 4,293 unsuccessful.**
@@ -433,18 +433,17 @@ processed, and the batch id comes from the scheduler's logical date rather than 
 and consolidated into one successful and one unsuccessful output per batch — which is what the
 brief asks for. Each row is tagged with its `source_file` so provenance survives consolidation.
 
-**If wrong — three real gaps, none currently closed:**
+**If wrong — three real gaps, two now closed:**
 
-| Gap | Consequence | Standard remedy |
-|---|---|---|
-| **No completeness check.** A file still being written when the hour fires is read truncated. | Silent partial ingest — rows simply missing, no error. | Producer writes to a temp name then atomically renames; or drops a `_SUCCESS` / `.done` marker the consumer waits for (the Hadoop convention). Failing that, a consumer-side guard: ignore files whose mtime is newer than N seconds. |
-| **No already-processed ledger.** A file re-dropped with a name already archived is processed again. | Duplicate members published under a new batch id. | A processed-files table keyed on name + content checksum, consulted before ingest. |
-| **Filename collisions across batches** overwrite silently in the archive. | An earlier archived copy is lost. | Archive path already includes the batch id; a same-name file inside one batch id still overwrites. |
+| Gap | Consequence | Standard remedy | Status |
+|---|---|---|---|
+| **No completeness check.** A file still being written when the hour fires is read truncated. | Silent partial ingest — rows simply missing, no error. | Producer writes to a temp name then atomically renames; or drops a `_SUCCESS` / `.done` marker the consumer waits for (the Hadoop convention). Failing that, a consumer-side guard: ignore files whose mtime is newer than N seconds. | **Open.** |
+| **No already-processed ledger.** A file re-dropped with a name already archived is processed again. | Duplicate members published under a new batch id. | A processed-files table keyed on name + content checksum, consulted before ingest. | **Closed.** `membership_pipeline.ledger` records every processed file's SHA-256 checksum in `data/.processed_ledger.jsonl`; a checksum already recorded under a *different* batch id is skipped and routed to `data/duplicates/<batch-id>/` instead of being republished. Keyed on checksum, not filename, so a rename does not defeat it. |
+| **Filename collisions across batches** overwrite silently in the archive. | An earlier archived copy is lost. | Archive path already includes the batch id; a same-name file inside one batch id still overwrites. | **Closed.** Archive and duplicate filenames are now `<stem>.<checksum[:8]><suffix>` — identical content re-archived under the same batch id (a retry) overwrites in place; different content under a reused name survives as a second, distinct file. |
 
-The mtime guard is the cheapest of the three and is naming-convention independent, which is why it
-would be the first to add. None is implemented, because the brief supplies static files and adding
-them unprompted would be speculative — but a production deployment needs at least the completeness
-check, since it is the one that loses data without saying so.
+The mtime guard remains the cheapest of the three and is naming-convention independent, which is
+why it would be the first to add if this went to production — a file still being written when the
+hour fires is read truncated with no error, and neither of the two closed gaps detects that.
 
 ---
 

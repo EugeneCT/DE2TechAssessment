@@ -44,6 +44,12 @@ def test_config_exposes_the_four_data_directories(tmp_path):
     assert config.unsuccessful_dir == tmp_path / "unsuccessful"
 
 
+def test_config_exposes_the_duplicates_directory_and_ledger_path(tmp_path):
+    config = Config(data_root=tmp_path, email_domain_policy="tld")
+    assert config.duplicates_dir == tmp_path / "duplicates"
+    assert config.ledger_path == tmp_path / ".processed_ledger.jsonl"
+
+
 def test_load_config_uses_package_data_root_by_default(monkeypatch):
     monkeypatch.delenv("PIPELINE_DATA_ROOT", raising=False)
     assert load_config().data_root.name == "data"

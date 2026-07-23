@@ -46,7 +46,7 @@ yet.
 A successful run against both datasets prints one line to stdout:
 
 ```
-batch=<current-UTC-hour> in=4999 successful=706 unsuccessful=4293
+batch=<current-UTC-hour> in=4999 successful=706 unsuccessful=4293 skipped=0
 ```
 
 (`batch` is the current UTC hour by default, e.g. `20260723T1000` — see
@@ -67,10 +67,11 @@ exists for tooling that reads it directly (e.g. some CI/IDE integrations) and pi
 the same versions plus `pytest`.
 
 `python -m membership_pipeline` processes whatever is in `data/incoming/`, prints
-a one-line summary (`batch=... in=... successful=... unsuccessful=...`), and
-archives the consumed files under `data/archive/<batch-id>/`. Pass `--batch-id`
-to set the id explicitly (it defaults to the current UTC hour) and `--no-archive`
-to leave inputs in place for a repeated local run.
+a one-line summary (`batch=... in=... successful=... unsuccessful=... skipped=...`),
+and archives the consumed files under `data/archive/<batch-id>/`. Pass `--batch-id`
+to set the id explicitly (it defaults to the current UTC hour), `--no-archive`
+to leave inputs in place for a repeated local run, and `--ignore-ledger` to
+bypass the already-processed check (Section 8) for operational recovery.
 
 ### Docker (Airflow)
 
@@ -120,15 +121,18 @@ section1_data_pipeline/
 │   ├── transform.py      # Name split, DOB parsing/formatting, mobile normalisation, above_18
 │   ├── validate.py       # Email well-formedness, domain policy, per-rule rejection reasons
 │   ├── membership.py     # Membership ID minting (last_name + SHA256(YYYYMMDD)[:5])
+│   ├── ledger.py          # Content checksum + JSONL already-processed ledger (file_checksum/load_ledger/append_ledger)
 │   └── pipeline.py       # run_batch: orchestrates ingest -> transform -> validate -> publish -> archive
 ├── dags/
 │   └── membership_applications_dag.py   # Airflow TaskFlow DAG: discover/process/reconcile/archive
-├── tests/                # pytest suite (124 tests); conftest.py seeds isolated tmp_path data roots
+├── tests/                # pytest suite; conftest.py seeds isolated tmp_path data roots
 ├── data/
 │   ├── incoming/         # drop folder (empty except .gitkeep in the repo)
 │   ├── successful/       # published successful_<batch-id>.csv files
 │   ├── unsuccessful/      # published unsuccessful_<batch-id>.csv files
-│   └── archive/<batch-id>/   # consumed input files, moved here after a successful run
+│   ├── archive/<batch-id>/   # consumed input files, moved here after a successful run, hashed by content
+│   ├── duplicates/<batch-id>/   # files skipped as already-processed, same hashed-name scheme
+│   └── .processed_ledger.jsonl   # append-only JSONL record of every processed file's checksum
 ├── docker-compose.yaml   # postgres + airflow-init/webserver/scheduler for the DAG
 ├── .env.example          # documents AIRFLOW_UID; copy to .env with your own id -u
 ├── pyproject.toml        # package metadata, pinned deps, pytest config
@@ -203,10 +207,15 @@ Reproduce these by running (from `section1_data_pipeline/`, with both raw
 datasets copied into `data/incoming/`):
 
 ```bash
-EMAIL_DOMAIN_POLICY=literal ./.venv/bin/python -m membership_pipeline --batch-id policy_literal --no-archive
-EMAIL_DOMAIN_POLICY=provider_allowlist ./.venv/bin/python -m membership_pipeline --batch-id policy_provider_allowlist --no-archive
-./.venv/bin/python -m membership_pipeline --batch-id policy_tld --no-archive   # tld is the default
+EMAIL_DOMAIN_POLICY=literal ./.venv/bin/python -m membership_pipeline --batch-id policy_literal --no-archive --ignore-ledger
+EMAIL_DOMAIN_POLICY=provider_allowlist ./.venv/bin/python -m membership_pipeline --batch-id policy_provider_allowlist --no-archive --ignore-ledger
+./.venv/bin/python -m membership_pipeline --batch-id policy_tld --no-archive --ignore-ledger   # tld is the default
 ```
+
+`--ignore-ledger` is required here because each command reprocesses the same
+files under a *different* batch id -- without it, the already-processed
+ledger (Section 8) would treat runs 2 and 3 as duplicate drops of run 1's
+files and skip them, publishing nothing.
 
 `tld` is the default because it is the only policy that accepts anyone in the
 supplied data, and it is the closest structural match to the brief's own
@@ -394,12 +403,25 @@ discover -> process -> reconcile -> archive
   `incoming/` between `discover` and `process` would otherwise be picked up
   here but archived by nobody, or archived by a stale second reference; passing
   the list explicitly means it is either fully in this batch or entirely left
-  for the next one.
+  for the next one. Before ingest, each file's SHA-256 checksum is checked
+  against `data/.processed_ledger.jsonl`, an append-only, content-addressed
+  record of every file previously processed: a checksum already recorded under
+  a *different* batch id is a duplicate drop and contributes no rows, so a file
+  re-dropped by mistake never publishes its members a second time. A checksum
+  recorded under the *same* batch id is a retry and is processed normally, so
+  overwriting a batch's own outputs still works.
 - **`reconcile`** fails the run if `successful_rows + unsuccessful_rows !=
   input_rows` — a cheap sanity check that no row was silently dropped between
-  ingest and publish.
-- **`archive`** moves the consumed input files into `data/archive/<batch-id>/`.
-  **Archiving is deliberately the last task, not part of `process`.** If
+  ingest and publish. Files `process` skipped as duplicates are excluded from
+  this count, since they were never ingested.
+- **`archive`** moves the consumed input files into `data/archive/<batch-id>/`,
+  renamed to `<stem>.<checksum[:8]><suffix>` so identical content re-archived
+  under the same batch id (a retry) overwrites in place, while different
+  content under a reused filename survives as a second, distinct file instead
+  of silently replacing the first. Files `process` flagged as duplicates are
+  routed the same way into `data/duplicates/<batch-id>/` instead, so the drop
+  folder never accumulates them and an operator can see what was rejected and
+  why. **Archiving is deliberately the last task, not part of `process`.** If
   `process` or `reconcile` fails partway, the input files are still sitting in
   `incoming/` untouched, so the batch can simply be retried (or the whole DAG
   run retried by Airflow) without any manual recovery step — the "commit point"
@@ -434,7 +456,7 @@ pip install pytest   # or: pip install -r requirements.txt (also has pytest pinn
 pytest tests/ -q
 ```
 
-124 tests, all passing. Every test that touches data works against an isolated
+145 tests, all passing. Every test that touches data works against an isolated
 `tmp_path` data root (see `tests/conftest.py`'s `data_root`/`config`/
 `real_datasets` fixtures) — no test reads or writes the real `data/` directory,
 so running the suite never disturbs the committed processed datasets.

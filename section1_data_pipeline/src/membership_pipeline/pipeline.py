@@ -5,14 +5,16 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
 
 from membership_pipeline.config import Config
 from membership_pipeline.ingest import discover_input_files, read_applications
+from membership_pipeline.ledger import append_ledger, file_checksum, load_ledger
 from membership_pipeline.membership import membership_id_expr
 from membership_pipeline.transform import add_derived_columns
 from membership_pipeline.validate import add_rejection_reasons
@@ -49,6 +51,7 @@ class BatchResult:
     successful_rows: int = 0
     unsuccessful_rows: int = 0
     source_files: list[str] = field(default_factory=list)
+    skipped_files: list[str] = field(default_factory=list)
     successful_path: Path | None = None
     unsuccessful_path: Path | None = None
 
@@ -70,15 +73,63 @@ def atomic_write_csv(df: pl.DataFrame, path: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def archive_inputs(paths: Sequence[Path], archive_dir: Path, batch_id: str) -> list[Path]:
-    """Move consumed inputs into `archive/<batch_id>/`.
+def hashed_filename(path: Path, checksum: str) -> str:
+    """`<stem>.<checksum[:8]><suffix>`, e.g. `applications_dataset_1.a3f9c1d2.csv`.
+
+    Identical content always yields the same destination name, so a retry
+    harmlessly overwrites it; different content under the same original name
+    yields a different name, so both copies survive side by side.
+    """
+    return f"{path.stem}.{checksum[:8]}{path.suffix}"
+
+
+def archive_inputs(
+    paths: Sequence[Path],
+    checksums: Mapping[str, str],
+    destination_dir: Path,
+    batch_id: str,
+) -> list[Path]:
+    """Move consumed inputs into `<destination_dir>/<batch_id>/`, renamed by content hash.
 
     A move, never a delete: if anything downstream is wrong the batch can be
     replayed. Called last, so a mid-pipeline failure leaves inputs in place.
+    Shared by both the archive (processed files) and duplicates (skipped
+    files) folders -- same collision-proof naming scheme either way.
     """
-    destination = archive_dir / batch_id
+    if not paths:
+        return []
+    destination = destination_dir / batch_id
     destination.mkdir(parents=True, exist_ok=True)
-    return [Path(shutil.move(str(path), destination / path.name)) for path in paths]
+    moved = []
+    for path in paths:
+        name = hashed_filename(path, checksums[path.name])
+        moved.append(Path(shutil.move(str(path), destination / name)))
+    return moved
+
+
+def _partition_by_ledger(
+    inputs: Sequence[Path], checksums: Mapping[str, str], ledger: Mapping[str, dict], batch_id: str
+) -> tuple[list[Path], list[Path]]:
+    """Split `inputs` into (to_process, skipped) using the ledger skip rule.
+
+    A file is a duplicate -- skipped -- only when its checksum is already in the
+    ledger under a *different* batch id. The same batch id means this is a retry
+    of the current batch, which must proceed so its outputs are overwritten, not
+    silently dropped.
+    """
+    to_process: list[Path] = []
+    skipped: list[Path] = []
+    for path in inputs:
+        record = ledger.get(checksums[path.name])
+        if record is not None and record.get("batch_id") != batch_id:
+            skipped.append(path)
+            logger.info(
+                "Batch %s: skipping %s as a duplicate of batch %s (checksum %s)",
+                batch_id, path.name, record.get("batch_id"), checksums[path.name][:8],
+            )
+        else:
+            to_process.append(path)
+    return to_process, skipped
 
 
 def run_batch(
@@ -86,6 +137,8 @@ def run_batch(
     config: Config,
     archive: bool = True,
     paths: Sequence[Path] | None = None,
+    *,
+    ignore_ledger: bool = False,
 ) -> BatchResult:
     """Process a batch of CSVs: `paths` if given, otherwise the drop folder as-is.
 
@@ -93,6 +146,12 @@ def run_batch(
     verbatim so the folder is globbed exactly once per run -- otherwise a file that
     lands between discovery and this call would be processed here but missed by a
     caller still working off the stale discovery, and reprocessed next run.
+
+    Every discovered file is checked against the already-processed ledger before
+    ingest: a file whose content checksum is already recorded under a *different*
+    batch id is a duplicate drop and is skipped (routed to `duplicates/` instead
+    of `incoming/`), not published a second time. `ignore_ledger` bypasses this
+    check entirely, for operational recovery.
     """
     inputs = list(paths) if paths is not None else discover_input_files(config.incoming_dir)
     result = BatchResult(batch_id=batch_id, source_files=[p.name for p in inputs])
@@ -101,7 +160,26 @@ def run_batch(
         logger.info("Batch %s: drop folder is empty, nothing to do", batch_id)
         return result
 
-    raw = read_applications(inputs)
+    # Computed once per file and reused for both the ledger skip-check below and
+    # the hashed archive/duplicate filenames -- never hashed twice.
+    checksums = {path.name: file_checksum(path) for path in inputs}
+
+    if ignore_ledger:
+        to_process, skipped = list(inputs), []
+    else:
+        ledger = load_ledger(config.ledger_path)
+        to_process, skipped = _partition_by_ledger(inputs, checksums, ledger, batch_id)
+
+    result.skipped_files = [p.name for p in skipped]
+
+    if archive:
+        archive_inputs(skipped, checksums, config.duplicates_dir, batch_id)
+
+    if not to_process:
+        logger.info("Batch %s: every discovered file was a duplicate, nothing to do", batch_id)
+        return result
+
+    raw = read_applications(to_process)
     result.input_rows = raw.height
 
     processed = add_rejection_reasons(
@@ -121,12 +199,32 @@ def run_batch(
     atomic_write_csv(successful.select(*SUCCESS_COLUMNS), result.successful_path)
     atomic_write_csv(unsuccessful.select(*FAILURE_COLUMNS), result.unsuccessful_path)
 
+    # Recorded regardless of `ignore_ledger` -- that flag only bypasses the skip
+    # *check*; the ledger must still reflect reality so later, ordinary runs can
+    # correctly recognise this content as already processed under this batch id.
+    rows_per_file = {
+        row["source_file"]: row["len"] for row in raw.group_by("source_file").len().to_dicts()
+    }
+    processed_at = datetime.now(UTC).isoformat()
+    for path in to_process:
+        append_ledger(
+            config.ledger_path,
+            {
+                "checksum": checksums[path.name],
+                "filename": path.name,
+                "batch_id": batch_id,
+                "rows": rows_per_file[path.name],
+                "processed_at": processed_at,
+            },
+        )
+
     if archive:
-        archive_inputs(inputs, config.archive_dir, batch_id)
+        archive_inputs(to_process, checksums, config.archive_dir, batch_id)
 
     logger.info(
-        "Batch %s: %d rows in -> %d successful, %d unsuccessful (policy=%s)",
+        "Batch %s: %d rows in -> %d successful, %d unsuccessful (policy=%s)%s",
         batch_id, result.input_rows, result.successful_rows,
         result.unsuccessful_rows, config.email_domain_policy,
+        f", {len(skipped)} duplicate file(s) skipped" if skipped else "",
     )
     return result

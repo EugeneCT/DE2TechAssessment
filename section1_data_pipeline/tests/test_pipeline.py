@@ -2,14 +2,22 @@ import polars as pl
 import pytest
 
 from membership_pipeline.config import Config
+from membership_pipeline.ledger import file_checksum
 from membership_pipeline.pipeline import (
     FAILURE_COLUMNS,
     SUCCESS_COLUMNS,
     atomic_write_csv,
+    hashed_filename,
     run_batch,
 )
 
 BATCH = "20260723T1000"
+
+
+def write_applications_csv(path, *rows):
+    header = "name,email,date_of_birth,mobile_no\n"
+    path.write_text(header + "".join(row + "\n" for row in rows), encoding="utf-8")
+    return path
 
 
 def test_atomic_write_leaves_no_temp_file(tmp_path):
@@ -65,22 +73,41 @@ def test_known_membership_id_appears_in_the_successful_output(real_datasets, con
 
 
 def test_inputs_are_archived_under_the_batch_id(real_datasets, config):
+    # Hashed names are content-derived, so compute the expected names from the
+    # inputs before `run_batch` moves (and thereby renames) them.
+    originals = [
+        config.incoming_dir / "applications_dataset_1.csv",
+        config.incoming_dir / "applications_dataset_2.csv",
+    ]
+    expected = sorted(hashed_filename(p, file_checksum(p)) for p in originals)
+
     run_batch(BATCH, config)
     assert list(config.incoming_dir.glob("*.csv")) == []
     archived = sorted(p.name for p in (config.archive_dir / BATCH).glob("*.csv"))
-    assert archived == ["applications_dataset_1.csv", "applications_dataset_2.csv"]
+    assert archived == expected
 
 
 def test_rerunning_the_same_batch_is_idempotent(real_datasets, config):
     first = run_batch(BATCH, config)
-    # A retry re-reads the archived inputs; simulate by copying them back.
+    first_archived = sorted(p.name for p in (config.archive_dir / BATCH).glob("*.csv"))
+
+    # A retry re-reads the archived inputs; simulate by copying them back under
+    # their original names (stripping the trailing `.<checksum[:8]>` segment),
+    # so the retry is a genuine same-name, same-content replay.
     for path in (config.archive_dir / BATCH).glob("*.csv"):
-        path.rename(config.incoming_dir / path.name)
+        original_stem = path.stem.rsplit(".", 1)[0]
+        path.rename(config.incoming_dir / f"{original_stem}{path.suffix}")
     second = run_batch(BATCH, config)
 
     assert second.successful_rows == first.successful_rows
     assert second.unsuccessful_rows == first.unsuccessful_rows
+    assert second.skipped_files == [], "a retry of the same batch id must never be treated as a duplicate"
     assert len(list(config.successful_dir.glob("*.csv"))) == 1
+    # Identical content re-archived under the same batch id hashes to the same
+    # name, so the retry overwrites in place rather than accumulating a second
+    # copy -- this is the actual proof of idempotency, not just the row counts.
+    second_archived = sorted(p.name for p in (config.archive_dir / BATCH).glob("*.csv"))
+    assert second_archived == first_archived
 
 
 def test_explicit_paths_processes_only_those_files_and_ignores_the_rest(real_datasets, config):
@@ -125,3 +152,92 @@ def test_provider_allowlist_policy_yields_no_successful_applications(real_datase
     allowlist = Config(data_root=data_root, email_domain_policy="provider_allowlist")
     result = run_batch(BATCH, allowlist)
     assert result.successful_rows == 0
+
+
+# --- Already-processed ledger (Gap A) and hashed archive names (Gap B) --------
+
+VALID_ROW = "John Smith,john@example.com,2000-01-01,12345678"
+
+
+def test_duplicate_content_dropped_in_a_later_batch_is_skipped_and_not_republished(config):
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    first = run_batch("BATCH1", config)
+    assert first.successful_rows == 1
+
+    # Same bytes, re-dropped under a new batch id.
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    second = run_batch("BATCH2", config)
+
+    assert second.input_rows == 0
+    assert second.successful_rows == 0
+    assert second.skipped_files == ["a.csv"]
+    assert second.successful_path is None
+    assert not (config.successful_dir / "successful_BATCH2.csv").exists()
+
+    # The member published in BATCH1 was not published a second time.
+    total_successful_rows = sum(pl.read_csv(p).height for p in config.successful_dir.glob("*.csv"))
+    assert total_successful_rows == 1
+
+    # It was rejected visibly, not silently dropped: routed to duplicates/, and
+    # the drop folder does not accumulate it.
+    assert list(config.incoming_dir.glob("*.csv")) == []
+    duplicate_files = list((config.duplicates_dir / "BATCH2").glob("*.csv"))
+    assert len(duplicate_files) == 1
+    assert duplicate_files[0].name.startswith("a.")
+
+
+def test_identical_content_under_a_different_filename_is_still_skipped(config):
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    run_batch("BATCH1", config)
+
+    # Same bytes as a.csv, dropped under a different name -- content-addressing
+    # must catch this even though a filename-based check would miss it.
+    write_applications_csv(config.incoming_dir / "b.csv", VALID_ROW)
+    second = run_batch("BATCH2", config)
+
+    assert second.skipped_files == ["b.csv"]
+    assert second.input_rows == 0
+
+
+def test_same_filename_different_content_both_survive_the_archive_under_distinct_names(config):
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    run_batch(BATCH, config)
+
+    # Same batch id (a correction, not a retry) and same filename, but different
+    # content -- both copies land in the same archive/<batch_id>/ directory, so
+    # this is exactly the scenario an un-hashed archive name would silently lose.
+    write_applications_csv(config.incoming_dir / "a.csv", "Jane Doe,jane@example.com,2000-01-01,87654321")
+    second = run_batch(BATCH, config)
+
+    assert second.skipped_files == [], "different content is never a duplicate, even under the same name"
+    assert second.successful_rows == 1
+
+    archived_names = sorted(p.name for p in (config.archive_dir / BATCH).glob("*.csv"))
+    assert len(archived_names) == 2
+    assert len(set(archived_names)) == 2, "both versions must survive under distinct hashed names"
+
+
+def test_ignore_ledger_bypasses_the_skip_check(config):
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    run_batch("BATCH1", config)
+
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    result = run_batch("BATCH2", config, ignore_ledger=True)
+
+    assert result.skipped_files == []
+    assert result.successful_rows == 1
+    assert result.input_rows == 1
+
+
+def test_all_files_skipped_is_treated_like_an_empty_batch(config):
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    run_batch("BATCH1", config)
+
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    result = run_batch("BATCH2", config)
+
+    assert result.input_rows == 0
+    assert result.successful_path is None
+    assert result.unsuccessful_path is None
+    assert list(config.successful_dir.glob("*BATCH2*")) == []
+    assert list(config.unsuccessful_dir.glob("*BATCH2*")) == []

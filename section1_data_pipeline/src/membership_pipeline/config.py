@@ -49,6 +49,14 @@ class Config:
     def unsuccessful_dir(self) -> Path:
         return self.data_root / "unsuccessful"
 
+    @property
+    def duplicates_dir(self) -> Path:
+        return self.data_root / "duplicates"
+
+    @property
+    def ledger_path(self) -> Path:
+        return self.data_root / ".processed_ledger.jsonl"
+
 
 def load_config(data_root: Path | None = None) -> Config:
     policy = os.environ.get("EMAIL_DOMAIN_POLICY", "tld")
