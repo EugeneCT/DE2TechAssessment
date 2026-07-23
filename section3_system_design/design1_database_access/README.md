@@ -45,7 +45,7 @@ statement to change who has access.
 | `logistics_role` | `transactions` | `UPDATE (status, completed_at)` | "Update the table for completed transactions" |
 | `analytics_role` | `manufacturers`, `items`, `transactions`, `transaction_items` | `SELECT` | "Perform analysis on the sales…" |
 | `analytics_role` | `v_transaction_totals` | `SELECT` | Sales-side analysis |
-| `analytics_role` | `v_member_profile` (new view) | `SELECT` | "…and membership status", PII excluded |
+| `analytics_role` | `v_member_profile` (new view) | `SELECT` | "…and membership status"; contact details and birth date withheld |
 | `analytics_role` | `members` | *(none)* | No column, no row, no privilege of any kind |
 | `sales_role` | `items` | `INSERT` | "Update database with new items" |
 | `sales_role` | `items` | `UPDATE (is_active, discontinued_at)` | "Remove old items from database" (soft delete) |
@@ -75,7 +75,7 @@ member_id = … WHERE …` fails with `permission denied for table transactions`
 
 "Perform analysis on the sales and membership status" needs `status` — it does not need
 `email`, `mobile_no`, or `date_of_birth`. Granting `SELECT` on `members` would hand an
-analytics account the full PII set to answer a question that never touches it (S3.3). A new
+analytics account the full contact set to answer a question that never touches it (S3.3). A new
 view, created in `04_roles.sql` (not in `01_schema.sql` — it's a Section 3 object, not a
 Section 2 one):
 
@@ -91,8 +91,17 @@ row, no column, no privilege. `SELECT email FROM members` as `analytics_svc` fai
 any kind to partially satisfy.
 
 `analytics_role`'s other tables (`manufacturers`, `items`, `transactions`,
-`transaction_items`) are granted directly, not through views — none of them carries PII, so
-there is nothing a view would need to hide. Only the members-facing path is view-only.
+`transaction_items`) are granted directly, not through views — none of them identifies a
+person, so there is nothing a view would need to hide. Only the members-facing path is
+view-only.
+
+**This view is data minimisation, not anonymisation, and is deliberately not described as
+"PII-free".** `first_name` and `last_name` remain in it, and names are personal data. They are
+retained because `membership_id` is `<last_name>_<hash>` by the brief's own construction, so the
+surname is recoverable from the business identifier regardless of what the view selects —
+dropping `last_name` while keeping `membership_id` would be theatre rather than protection. What
+the view genuinely achieves is withholding the direct contact details and the date of birth,
+which is what "membership status" analysis actually has no need of.
 
 ### Sales retires items with `UPDATE`, never `DELETE`
 

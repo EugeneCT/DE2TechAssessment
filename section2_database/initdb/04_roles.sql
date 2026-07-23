@@ -53,9 +53,16 @@ GRANT USAGE ON SCHEMA public TO logistics_role, analytics_role, sales_role;
 -- "CREATE TABLE ... " with "permission denied for schema public".
 
 -- =============================================================================
--- Analytics' PII-free membership view (S3.3). Created before it is granted on,
--- and before members. Only exposes the columns "membership status" analysis
--- needs -- email, mobile_no, date_of_birth are deliberately not selected.
+-- Analytics' reduced-disclosure membership view (S3.3). Created before it is
+-- granted on. Withholds the direct contact details and date of birth --
+-- email, mobile_no and date_of_birth are deliberately not selected.
+--
+-- NOT "PII-free": first_name and last_name are personal data and remain. They
+-- are retained because membership_id is <last_name>_<hash> by the brief's own
+-- construction, so the surname is recoverable from the business identifier
+-- whatever this view does. Dropping last_name while keeping membership_id would
+-- be theatre. The honest claim is minimisation of contact details and birth
+-- date, not anonymity.
 -- Analytics gets no privilege of any kind on the members base table itself: the
 -- view is the *only* path to membership data, not a convenience alongside it.
 -- =============================================================================
@@ -71,9 +78,11 @@ SELECT
 FROM members;
 
 COMMENT ON VIEW v_member_profile IS
-    'PII-free membership view for Analytics (S3.3, brief: "membership status"). '
-    'Excludes email, mobile_no, date_of_birth on purpose -- status analysis never '
-    'needs an email address.';
+    'Reduced-disclosure membership view for Analytics (S3.3, brief: "membership '
+    'status"). Withholds email, mobile_no and date_of_birth on purpose -- status '
+    'analysis never needs a contact detail. Names remain and are personal data: '
+    'membership_id embeds the surname by construction, so this view is data '
+    'minimisation, not anonymisation.';
 
 -- =============================================================================
 -- Logistics
@@ -102,11 +111,11 @@ GRANT UPDATE (status, completed_at) ON transactions TO logistics_role;
 -- =============================================================================
 
 -- Same sales-table read access as Logistics -- sales analysis needs the same
--- data, and none of it is PII.
+-- data, and none of it identifies a person.
 GRANT SELECT ON manufacturers, items, transactions, transaction_items TO analytics_role;
 GRANT SELECT ON v_transaction_totals TO analytics_role;
 
--- Membership status via the PII-free view only (S3.3) -- see the view's
+-- Membership status via the reduced-disclosure view only (S3.3) -- see the view's
 -- definition and comment above. No GRANT of any kind exists on members itself
 -- for analytics_role; verify_access.sh proves the resulting "permission denied".
 GRANT SELECT ON v_member_profile TO analytics_role;
