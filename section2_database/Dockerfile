@@ -18,6 +18,10 @@ COPY initdb/01_schema.sql /docker-entrypoint-initdb.d/01_schema.sql
 COPY seed/members.csv /seed/members.csv
 COPY initdb/02_seed_members.sql /docker-entrypoint-initdb.d/02_seed_members.sql
 
+# Deterministic synthetic sales catalogue and transaction history (assumptions.md S2.9) --
+# no sales data exists anywhere in the brief's inputs.
+COPY initdb/03_seed_sales.sql /docker-entrypoint-initdb.d/03_seed_sales.sql
+
 # Development-only defaults so `docker build` + `docker run -p 5432:5432 <image>`
 # stands up a working database with no extra flags, matching Section 1's
 # docker-compose.yaml (postgres/postgres user "airflow"/"airflow") in spirit. Override
