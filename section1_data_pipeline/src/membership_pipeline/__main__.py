@@ -27,9 +27,11 @@ def main() -> int:
         action="store_true",
         help=(
             "Bypass the already-processed skip check and process every discovered "
-            "file regardless of ledger state. For operational recovery only (e.g. "
-            "outputs were deleted and must be rebuilt) -- normal runs should not "
-            "need this, since a genuine retry of the same batch id is never skipped."
+            "file regardless of ledger state, without recording this run in the "
+            "ledger either -- the ledger is left exactly as it found it. For "
+            "operational recovery only (e.g. outputs were deleted and must be "
+            "rebuilt) -- normal runs should not need this, since a genuine retry "
+            "of the same batch id is never skipped."
         ),
     )
     args = parser.parse_args()

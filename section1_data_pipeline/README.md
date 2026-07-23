@@ -456,7 +456,7 @@ pip install pytest   # or: pip install -r requirements.txt (also has pytest pinn
 pytest tests/ -q
 ```
 
-145 tests, all passing. Every test that touches data works against an isolated
+149 tests, all passing. Every test that touches data works against an isolated
 `tmp_path` data root (see `tests/conftest.py`'s `data_root`/`config`/
 `real_datasets` fixtures) — no test reads or writes the real `data/` directory,
 so running the suite never disturbs the committed processed datasets.

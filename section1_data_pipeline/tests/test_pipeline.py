@@ -2,7 +2,7 @@ import polars as pl
 import pytest
 
 from membership_pipeline.config import Config
-from membership_pipeline.ledger import file_checksum
+from membership_pipeline.ledger import file_checksum, load_ledger
 from membership_pipeline.pipeline import (
     FAILURE_COLUMNS,
     SUCCESS_COLUMNS,
@@ -241,3 +241,82 @@ def test_all_files_skipped_is_treated_like_an_empty_batch(config):
     assert result.unsuccessful_path is None
     assert list(config.successful_dir.glob("*BATCH2*")) == []
     assert list(config.unsuccessful_dir.glob("*BATCH2*")) == []
+
+
+# --- Header-only CSV (a valid file contributing zero data rows) --------------
+
+
+def test_header_only_csv_alongside_a_valid_csv_completes_the_batch(config):
+    """A CSV with a header and no data rows is a legitimate zero-row input, not
+    an error: the batch must complete, publish the valid applicant once, record
+    the header-only file with rows: 0, archive both files, and empty incoming/."""
+    write_applications_csv(config.incoming_dir / "empty.csv")  # header only
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+
+    result = run_batch(BATCH, config)
+
+    assert result.input_rows == 1
+    assert result.successful_rows == 1
+    assert list(config.incoming_dir.glob("*.csv")) == []
+
+    archived = sorted(p.name for p in (config.archive_dir / BATCH).glob("*.csv"))
+    assert len(archived) == 2
+
+    records_by_filename = {r["filename"]: r for r in load_ledger(config.ledger_path).values()}
+    assert records_by_filename["empty.csv"]["rows"] == 0
+    assert records_by_filename["a.csv"]["rows"] == 1
+
+
+def test_regression_header_only_csv_does_not_cause_duplicate_publication(config):
+    """The reviewer-reported scenario: a header-only CSV alongside a valid CSV
+    used to raise a KeyError after publishing but before the ledger append,
+    leaving nothing recorded and letting the next batch republish the same
+    applicant. Re-dropping the same files under a new batch id must now
+    publish nothing."""
+    write_applications_csv(config.incoming_dir / "empty.csv")
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    first = run_batch("BATCH1", config)
+    assert first.successful_rows == 1
+
+    write_applications_csv(config.incoming_dir / "empty.csv")
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    second = run_batch("BATCH2", config)
+
+    assert second.successful_rows == 0
+    assert second.successful_path is None
+    total_successful_rows = sum(
+        pl.read_csv(p).height for p in config.successful_dir.glob("*.csv")
+    )
+    assert total_successful_rows == 1, "the applicant must be published exactly once"
+
+
+# --- --ignore-ledger must not poison checksum ownership -----------------------
+
+
+def test_ignore_ledger_leaves_the_ledger_file_unchanged(config):
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    run_batch("BATCH1", config)
+    before = config.ledger_path.read_bytes()
+
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    run_batch("BATCH2", config, ignore_ledger=True)
+
+    assert config.ledger_path.read_bytes() == before
+
+
+def test_retry_of_the_original_batch_is_not_skipped_after_an_ignore_ledger_run(config):
+    """A recovery run under a different batch id must not steal checksum
+    ownership: a later genuine retry of the batch that actually owns the
+    checksum must still process, not be skipped as a duplicate of the
+    recovery run."""
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    run_batch("BATCH1", config)
+
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    run_batch("BATCH2", config, ignore_ledger=True)
+
+    write_applications_csv(config.incoming_dir / "a.csv", VALID_ROW)
+    retry = run_batch("BATCH1", config)
+
+    assert retry.skipped_files == []
+    assert retry.successful_rows == 1

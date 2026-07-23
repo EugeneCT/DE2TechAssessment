@@ -151,7 +151,10 @@ def run_batch(
     ingest: a file whose content checksum is already recorded under a *different*
     batch id is a duplicate drop and is skipped (routed to `duplicates/` instead
     of `incoming/`), not published a second time. `ignore_ledger` bypasses this
-    check entirely, for operational recovery.
+    check entirely, for operational recovery -- and, because it is a recovery
+    operation rebuilding outputs that were deleted, it also skips the ledger
+    *write*, leaving the ledger exactly as it found it rather than recording
+    this run's batch id as the owner of these checksums.
     """
     inputs = list(paths) if paths is not None else discover_input_files(config.incoming_dir)
     result = BatchResult(batch_id=batch_id, source_files=[p.name for p in inputs])
@@ -199,24 +202,31 @@ def run_batch(
     atomic_write_csv(successful.select(*SUCCESS_COLUMNS), result.successful_path)
     atomic_write_csv(unsuccessful.select(*FAILURE_COLUMNS), result.unsuccessful_path)
 
-    # Recorded regardless of `ignore_ledger` -- that flag only bypasses the skip
-    # *check*; the ledger must still reflect reality so later, ordinary runs can
-    # correctly recognise this content as already processed under this batch id.
-    rows_per_file = {
-        row["source_file"]: row["len"] for row in raw.group_by("source_file").len().to_dicts()
-    }
-    processed_at = datetime.now(UTC).isoformat()
-    for path in to_process:
-        append_ledger(
-            config.ledger_path,
-            {
-                "checksum": checksums[path.name],
-                "filename": path.name,
-                "batch_id": batch_id,
-                "rows": rows_per_file[path.name],
-                "processed_at": processed_at,
-            },
-        )
+    # `ignore_ledger` is an operational-recovery run (e.g. rebuilding outputs
+    # that were deleted); it must leave the ledger exactly as it found it, so
+    # the write is skipped along with the skip check above. Writing here under
+    # a recovery batch id would let it steal checksum ownership from whichever
+    # batch legitimately processed the file first, so a later genuine retry of
+    # that batch would be wrongly skipped as a duplicate.
+    if not ignore_ledger:
+        # `.get(..., 0)` because a file that legitimately contributes zero data
+        # rows (header-only CSV) has no group here -- it must record `rows: 0`,
+        # not raise, since this runs after both outputs above are published.
+        rows_per_file = {
+            row["source_file"]: row["len"] for row in raw.group_by("source_file").len().to_dicts()
+        }
+        processed_at = datetime.now(UTC).isoformat()
+        for path in to_process:
+            append_ledger(
+                config.ledger_path,
+                {
+                    "checksum": checksums[path.name],
+                    "filename": path.name,
+                    "batch_id": batch_id,
+                    "rows": rows_per_file.get(path.name, 0),
+                    "processed_at": processed_at,
+                },
+            )
 
     if archive:
         archive_inputs(to_process, checksums, config.archive_dir, batch_id)

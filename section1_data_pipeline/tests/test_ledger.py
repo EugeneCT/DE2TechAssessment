@@ -96,12 +96,18 @@ def test_append_ledger_writes_one_json_object_per_line(tmp_path):
     assert ledger["def456"]["filename"] == "b.csv"
 
 
-def test_later_append_for_the_same_checksum_wins_on_reload(tmp_path):
-    """A retry of the same batch appends a second record for a checksum already
-    in the ledger; reloading must see the latest state, not the first."""
+def test_first_append_for_the_same_checksum_wins_on_reload(tmp_path, caplog):
+    """A later record for a checksum already in the ledger -- e.g. an
+    `--ignore-ledger` recovery run reprocessing the same content under a
+    different batch id -- must not steal ownership from whichever batch
+    processed it first, and the collision must be logged, not silent."""
     path = tmp_path / "ledger.jsonl"
     append_ledger(path, {"checksum": "abc123", "batch_id": "B1"})
-    append_ledger(path, {"checksum": "abc123", "batch_id": "B1", "rows": 42})
+    append_ledger(path, {"checksum": "abc123", "batch_id": "B2", "rows": 42})
 
-    ledger = load_ledger(path)
-    assert ledger["abc123"] == {"checksum": "abc123", "batch_id": "B1", "rows": 42}
+    with caplog.at_level(logging.WARNING):
+        ledger = load_ledger(path)
+
+    assert ledger["abc123"] == {"checksum": "abc123", "batch_id": "B1"}
+    assert "B1" in caplog.text
+    assert "B2" in caplog.text

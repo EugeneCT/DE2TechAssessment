@@ -27,12 +27,20 @@ def file_checksum(path: Path) -> str:
 
 
 def load_ledger(path: Path) -> dict[str, dict]:
-    """Read a JSONL ledger into `{checksum: record}`.
+    """Read a JSONL ledger into `{checksum: record}`, first record wins per checksum.
 
     A missing file is the normal first-run state and yields `{}`. A line that
     is not valid JSON, or is valid JSON without a `checksum` field, is not
     usable as a ledger entry -- it is skipped with a warning naming the line
     number rather than crashing the batch.
+
+    First-wins, not last-wins: whichever batch first processed a given checksum
+    keeps permanent ownership of it. A later line for the same checksum -- e.g.
+    an `--ignore-ledger` recovery run reprocessing the same content under a
+    different batch id -- must not steal that ownership, or a subsequent
+    genuine retry of the owning batch would be wrongly skipped as a duplicate.
+    Such a repeat is logged as a warning naming both batch ids, so the
+    condition is visible rather than silent.
     """
     if not path.is_file():
         return {}
@@ -54,6 +62,14 @@ def load_ledger(path: Path) -> dict[str, dict]:
             if not checksum:
                 logger.warning(
                     "Ledger %s: line %d has no checksum, skipping", path, line_number
+                )
+                continue
+            if checksum in ledger:
+                logger.warning(
+                    "Ledger %s: line %d: checksum %s already owned by batch %r, "
+                    "ignoring later record from batch %r",
+                    path, line_number, checksum[:8],
+                    ledger[checksum].get("batch_id"), record.get("batch_id"),
                 )
                 continue
             ledger[checksum] = record
