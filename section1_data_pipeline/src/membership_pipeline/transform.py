@@ -42,11 +42,14 @@ def _alternation(tokens: frozenset[str]) -> str:
     return "|".join(sorted(escaped, key=len, reverse=True))
 
 
-# `(?i)` is an inline case-insensitivity flag. Anchoring to a word boundary plus
-# whitespace prevents a real name token from being eaten -- "Ivy Nelson" keeps
-# "Ivy" because the suffix pattern requires the token to stand alone at the end.
-PREFIX_PATTERN = rf"(?i)^({_alternation(HONORIFIC_PREFIXES)})\s+"
-SUFFIX_PATTERN = rf"(?i)\s+({_alternation(HONORIFIC_SUFFIXES)})$"
+# `(?i)` is an inline case-insensitivity flag. `^`/`$` plus the mandatory `\s+`
+# require a matched token to stand alone at the start/end of the string, which is
+# what keeps "Ivy Nelson" intact -- "Nelson" is not itself an honorific token, so
+# the suffix pattern never matches. The outer group repeats (`+`) so a run of
+# stacked honorifics -- "John Smith Jr. MD" -- is stripped down to one token at a
+# time until none remain, rather than stopping after the first one.
+PREFIX_PATTERN = rf"(?i)^(?:(?:{_alternation(HONORIFIC_PREFIXES)})\s+)+"
+SUFFIX_PATTERN = rf"(?i)(?:\s+(?:{_alternation(HONORIFIC_SUFFIXES)}))+$"
 
 
 def core_name_expr() -> pl.Expr:

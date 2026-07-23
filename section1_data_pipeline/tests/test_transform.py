@@ -93,6 +93,22 @@ def test_ordinary_name_that_looks_like_a_suffix_is_not_over_stripped():
     assert split_one("Ivy Nelson") == ("Ivy", "Nelson")
 
 
+def test_stacked_suffixes_are_all_stripped():
+    """Two trailing honorifics must both go, not just the last one matched."""
+    assert core_one("John Smith Jr. MD") == "John Smith"
+    assert split_one("John Smith Jr. MD") == ("John", "Smith")
+
+
+def test_stacked_prefixes_are_all_stripped():
+    assert core_one("Dr. Prof. John Smith") == "John Smith"
+    assert split_one("Dr. Prof. John Smith") == ("John", "Smith")
+
+
+def test_stacking_does_not_over_strip_a_real_first_name():
+    """Repeating the honorific group must not reach past the run into 'Ivy'."""
+    assert split_one("Ivy Nelson") == ("Ivy", "Nelson")
+
+
 def test_surrounding_and_repeated_whitespace_is_normalised():
     assert split_one("  Kristen   Horn  ") == ("Kristen", "Horn")
 
