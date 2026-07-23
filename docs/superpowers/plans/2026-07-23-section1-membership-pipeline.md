@@ -2402,8 +2402,10 @@ The document must contain these sections, using the measured numbers verified ab
    The quick start must also tell the reader to **wait for the services to come up** before
    checking the DAG. `_PIP_ADDITIONAL_REQUIREMENTS` installs polars and email-validator at
    container start, so a check run seconds after `docker compose up` can report a transient
-   `ModuleNotFoundError: polars` that resolves itself. Say to wait for `docker compose ps` to
-   show the services healthy first.
+   `ModuleNotFoundError: polars` that resolves itself. Only `postgres` defines a healthcheck, so
+   the Airflow services show `Up` and never `(healthy)` — do not tell the reader to wait for
+   `(healthy)`. Tell them to wait until `airflow dags list-import-errors` reports none, which is
+   the condition that actually matters.
 3. **Repository layout** — the file tree from this plan with a one-line purpose per module.
 4. **Success criteria** — the four rules from the brief, each with its reason code.
 5. **Assumptions and judgment calls**, each with its justification:
