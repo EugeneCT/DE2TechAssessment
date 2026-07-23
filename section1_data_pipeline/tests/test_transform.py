@@ -140,3 +140,55 @@ def test_mobile_leading_zeros_are_preserved():
 
 def test_assorted_punctuation_is_stripped_from_mobile():
     assert mobile_one("+65 6655-1251") == "6566551251"
+
+
+from membership_pipeline.transform import (
+    above_18_expr,
+    add_derived_columns,
+    formatted_dob_expr,
+)
+
+
+def above_18_one(raw: str) -> bool:
+    df = pl.DataFrame({"date_of_birth": [raw]}, schema={"date_of_birth": pl.String})
+    return df.select(above_18_expr().alias("a")).item()
+
+
+def test_formatted_dob_is_yyyymmdd():
+    df = pl.DataFrame({"date_of_birth": ["14-03-1973"]}, schema={"date_of_birth": pl.String})
+    assert df.select(formatted_dob_expr().alias("d")).item() == "19730314"
+
+
+def test_formatted_dob_is_null_when_unparseable():
+    df = pl.DataFrame({"date_of_birth": ["garbage"]}, schema={"date_of_birth": pl.String})
+    assert df.select(formatted_dob_expr().alias("d")).item() is None
+
+
+def test_above_18_boundary_is_end_of_2003():
+    assert above_18_one("2003-12-31") is True    # last qualifying day
+    assert above_18_one("2004-01-01") is False   # turns exactly 18 on 2022-01-01
+    assert above_18_one("1950-01-07") is True
+    assert above_18_one("2018-12-25") is False
+
+
+def test_above_18_is_false_when_dob_unparseable():
+    assert above_18_one("garbage") is False
+
+
+def test_add_derived_columns_produces_the_full_schema():
+    df = pl.DataFrame(
+        {
+            "name": ["Mr. Larry Grimes MD"],
+            "email": ["Larry_Grimes@example.com"],
+            "date_of_birth": ["14-03-1973"],
+            "mobile_no": ["6655 1251"],
+        },
+        schema={c: pl.String for c in ("name", "email", "date_of_birth", "mobile_no")},
+    )
+    out = add_derived_columns(df)
+    assert out["first_name"][0] == "Larry"
+    assert out["last_name"][0] == "Grimes"
+    assert out["date_of_birth"][0] == "19730314"
+    assert out["mobile_no"][0] == "66551251"
+    assert out["above_18"][0] is True
+    assert out["dob_parsed"].dtype == pl.Date
