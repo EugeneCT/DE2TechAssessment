@@ -11,6 +11,13 @@ FROM postgres:16
 # tasks (seed data, then queries) to add 02_*.sql / 03_*.sql without touching this file.
 COPY initdb/01_schema.sql /docker-entrypoint-initdb.d/01_schema.sql
 
+# seed/members.csv is Section 1's real successful-applications output (706 rows) --
+# copied into the image so 02_seed_members.sql's server-side COPY works with no host
+# mount and no dependency on section1_data_pipeline/ existing outside this build context.
+# See seed/members.csv and initdb/02_seed_members.sql for provenance and refresh steps.
+COPY seed/members.csv /seed/members.csv
+COPY initdb/02_seed_members.sql /docker-entrypoint-initdb.d/02_seed_members.sql
+
 # Development-only defaults so `docker build` + `docker run -p 5432:5432 <image>`
 # stands up a working database with no extra flags, matching Section 1's
 # docker-compose.yaml (postgres/postgres user "airflow"/"airflow") in spirit. Override
