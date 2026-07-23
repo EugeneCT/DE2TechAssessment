@@ -1,3 +1,40 @@
+# Submission
+
+This repository is a completed submission for the GovTech Data Engineer (II) Tech Challenge
+below. The brief itself is reproduced **verbatim, unedited** starting at the `---` rule further
+down this file; everything above that rule is a navigational index added on top of it.
+
+| # | Deliverable | Directory | Headline result |
+|---|---|---|---|
+| 1 | Data pipeline | [`section1_data_pipeline/`](section1_data_pipeline/) | 4,999 input rows → **706 successful / 4,293 unsuccessful**; 149 tests passing |
+| 2 | PostgreSQL database + ER diagram + SQL | [`section2_database/`](section2_database/) | Dockerfile + DDL stand up the schema; 706 members · 40 manufacturers · 200 items · 60,000 transactions · 180,504 line items; both required queries answered |
+| 3 (Design 1) | RBAC on the Section 2 database | [`section3_system_design/design1_database_access/`](section3_system_design/design1_database_access/) | 3 least-privilege roles (Logistics/Analytics/Sales); **23/23** grant cases proven against a running container |
+| 3 (Design 2) | GCP image-processing architecture | [`section3_system_design/design2_cloud_architecture/`](section3_system_design/design2_cloud_architecture/) | Diagram (draw.io/PNG/Mermaid) + written design + Terraform (53 resources) — **validated, never applied** |
+
+**[`assumptions.md`](assumptions.md)** is the register of every judgment call made across all
+four deliverables — what was ambiguous, what was decided, why, and how to verify it. Read it
+alongside the section READMEs above, not instead of them.
+
+### Quickest way to verify each section
+
+Each command below is independent and assumes the repo root as the starting directory.
+
+```bash
+# Section 1 — pipeline tests
+(cd section1_data_pipeline && pip install -e . && pytest tests/ -q)          # 149 passed
+
+# Section 2 — database up; healthcheck gates on seeded data, not just pg_isready
+(cd section2_database && docker compose up -d --build)                       # wait for "healthy"
+
+# Section 3, Design 1 — RBAC proof against the running Section 2 container above
+./section3_system_design/design1_database_access/verify_access.sh            # PASS: 23  FAIL: 0
+
+# Section 3, Design 2 — Terraform validated offline (no GCP project, never applied)
+(cd section3_system_design/design2_cloud_architecture/terraform && terraform init -backend=false && terraform validate)
+```
+
+---
+
 # Data Engineer (II) Tech Challenge
 ---
 This test is split into 3 sections:
