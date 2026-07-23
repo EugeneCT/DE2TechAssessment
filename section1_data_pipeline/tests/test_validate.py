@@ -1,7 +1,10 @@
 import polars as pl
 import pytest
 
+from membership_pipeline.transform import add_derived_columns
 from membership_pipeline.validate import (
+    REASON_CODES,
+    add_rejection_reasons,
     domain_allowed_expr,
     is_rfc_valid_email,
     rfc_valid_email_expr,
@@ -103,9 +106,6 @@ def test_unknown_policy_raises():
         domain_allowed_expr("daydreaming")
 
 
-from membership_pipeline.transform import add_derived_columns
-from membership_pipeline.validate import REASON_CODES, add_rejection_reasons
-
 RAW_COLUMNS = ("name", "email", "date_of_birth", "mobile_no")
 
 
@@ -125,6 +125,10 @@ def test_fully_valid_row_has_no_reasons():
 
 def test_missing_name_is_rejected():
     assert reasons_for(name="   ") == "missing_name"
+
+
+def test_null_name_is_rejected():
+    assert reasons_for(name=None) == "missing_name"
 
 
 def test_unparseable_dob_is_rejected():

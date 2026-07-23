@@ -16,8 +16,9 @@ def discover_input_files(incoming_dir: Path) -> list[Path]:
     """Every CSV currently in the drop folder, sorted for deterministic batches.
 
     The brief says a varying number of datasets arrive each hour, so files are
-    globbed rather than named. Partially written files use a `.tmp` suffix and a
-    leading dot, so `*.csv` excludes them.
+    globbed rather than named. Partially written files use a `.tmp` suffix
+    (e.g. `.partial.csv.tmp`), so the `*.csv` glob excludes them -- a leading
+    dot alone would not, since `Path.glob("*.csv")` matches dotfiles too.
     """
     if not incoming_dir.is_dir():
         return []

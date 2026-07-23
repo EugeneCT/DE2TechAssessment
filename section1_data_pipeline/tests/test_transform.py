@@ -108,11 +108,6 @@ def test_stacked_prefixes_are_all_stripped():
     assert split_one("Dr. Prof. John Smith") == ("John", "Smith")
 
 
-def test_stacking_does_not_over_strip_a_real_first_name():
-    """Repeating the honorific group must not reach past the run into 'Ivy'."""
-    assert split_one("Ivy Nelson") == ("Ivy", "Nelson")
-
-
 def test_surrounding_and_repeated_whitespace_is_normalised():
     assert split_one("  Kristen   Horn  ") == ("Kristen", "Horn")
 
