@@ -1,0 +1,176 @@
+# Section 3, Design 1 — Database Access Strategy
+
+A least-privilege role scheme for the Section 2 sales database, applied to a running
+container and proven with real `psql` sessions and real Postgres error text — not just
+written down. DDL: [`section2_database/initdb/04_roles.sql`](../../section2_database/initdb/04_roles.sql).
+Proof: [`verify_access.sh`](verify_access.sh), captured output in
+[`VERIFICATION.md`](VERIFICATION.md).
+
+## 1. The brief
+
+Three teams need access to the Section 2 database (`README.md`, Section 3 / Design 1):
+
+| Team | Needs | Must not |
+|---|---|---|
+| Logistics | Sales details, particularly total weight bought; update completed transactions | Reassign an order to a different member |
+| Analytics | Analyse sales and membership status | Update any table |
+| Sales | Add new items; remove old items | — |
+
+## 2. Role structure
+
+Permissions live on three `NOLOGIN` **group roles**; a `LOGIN` **service-account role** per
+team inherits them by membership (assumptions.md S3.1). One login role is created per team
+here, standing in for however many real people/services that team actually has — a real
+rollout adds more `IN ROLE` members, never a second copy of the grants.
+
+```
+logistics_role (NOLOGIN, holds grants)  <── logistics_svc (LOGIN)
+analytics_role (NOLOGIN, holds grants)  <── analytics_svc (LOGIN)
+sales_role     (NOLOGIN, holds grants)  <── sales_svc     (LOGIN)
+```
+
+This makes the grant matrix below the single unit of review. Onboarding or offboarding a
+person is `GRANT logistics_role TO new_hire;` / `REVOKE logistics_role FROM leaver;` — nobody
+has to re-derive what privileges someone should have, and nobody has to touch a `GRANT`
+statement to change who has access.
+
+## 3. Grant matrix
+
+| Role | Object | Privilege | Serves |
+|---|---|---|---|
+| `logistics_role`, `analytics_role`, `sales_role` | `DATABASE sales` | `CONNECT` | Baseline — `PUBLIC` has this revoked |
+| `logistics_role`, `analytics_role`, `sales_role` | `SCHEMA public` | `USAGE` | Makes the table grants below reachable at all |
+| `logistics_role` | `manufacturers`, `items`, `transactions`, `transaction_items` | `SELECT` | "Get the sales details" |
+| `logistics_role` | `v_transaction_totals` | `SELECT` | "…particularly the weight of the total items bought" |
+| `logistics_role` | `transactions` | `UPDATE (status, completed_at)` | "Update the table for completed transactions" |
+| `analytics_role` | `manufacturers`, `items`, `transactions`, `transaction_items` | `SELECT` | "Perform analysis on the sales…" |
+| `analytics_role` | `v_transaction_totals` | `SELECT` | Sales-side analysis |
+| `analytics_role` | `v_member_profile` (new view) | `SELECT` | "…and membership status", PII excluded |
+| `analytics_role` | `members` | *(none)* | No column, no row, no privilege of any kind |
+| `sales_role` | `items` | `INSERT` | "Update database with new items" |
+| `sales_role` | `items` | `UPDATE (is_active, discontinued_at)` | "Remove old items from database" (soft delete) |
+| `sales_role` | `items` | `SELECT (item_id, sku, item_name, is_active, discontinued_at)` | Lets the `UPDATE`'s `WHERE` clause resolve — see §4 |
+| `sales_role` | `items` | *(no `DELETE`)* | Would fail on every item with sales history — see §4 |
+| `sales_role` | everything else | *(none)* | Sales' stated needs are scoped to the catalogue only |
+| `logistics_role`, `analytics_role` | future tables in `public`, created by `sales_admin` | `SELECT` (via `ALTER DEFAULT PRIVILEGES`) | A table added later doesn't silently sit outside the scheme |
+| `PUBLIC` | `SCHEMA public`, `DATABASE sales` | *(all revoked)* | Nobody gets anything by default |
+
+No role gets `CREATE` on `public`. Verified: all three service accounts are refused
+`CREATE TABLE` with `permission denied for schema public`.
+
+## 4. Reasoning for the non-obvious choices
+
+### Column-level `UPDATE` for Logistics, not table-level
+
+The brief says "update the table for completed transactions" — that reads as *status and
+completion time*, not *any column*. A table-level `GRANT UPDATE ON transactions` would also
+let Logistics rewrite `member_id`, retroactively reassigning a real order to a different
+member — a data-integrity hole with no stated business need behind it. `GRANT UPDATE (status,
+completed_at) ON transactions` closes that gap at the privilege layer: `UPDATE transactions
+SET status = 'completed', completed_at = now() WHERE …` succeeds; `UPDATE transactions SET
+member_id = … WHERE …` fails with `permission denied for table transactions`, proven in
+`VERIFICATION.md`.
+
+### Analytics reads membership status through a view, never `members` directly
+
+"Perform analysis on the sales and membership status" needs `status` — it does not need
+`email`, `mobile_no`, or `date_of_birth`. Granting `SELECT` on `members` would hand an
+analytics account the full PII set to answer a question that never touches it (S3.3). A new
+view, created in `04_roles.sql` (not in `01_schema.sql` — it's a Section 3 object, not a
+Section 2 one):
+
+```sql
+CREATE VIEW v_member_profile AS
+SELECT member_id, membership_id, first_name, last_name, above_18, status, joined_at
+FROM members;
+```
+
+`analytics_role` is granted `SELECT` on the view and **nothing at all** on `members` — no
+row, no column, no privilege. `SELECT email FROM members` as `analytics_svc` fails with
+`permission denied for table members`, not a column-level error, because there is no grant of
+any kind to partially satisfy.
+
+`analytics_role`'s other tables (`manufacturers`, `items`, `transactions`,
+`transaction_items`) are granted directly, not through views — none of them carries PII, so
+there is nothing a view would need to hide. Only the members-facing path is view-only.
+
+### Sales retires items with `UPDATE`, never `DELETE`
+
+`items.item_id` is referenced from `transaction_items` with `ON DELETE RESTRICT`
+(`01_schema.sql`) — a deliberate Section 2 choice that a hard delete of a sold item must fail
+rather than orphan or silently erase historical line items. The seed carries exactly this
+case: 10 of 200 items are retired (`is_active = false`) and every one of them still has
+transaction history. Granting `DELETE` to Sales would hand them a privilege that fails on
+precisely the items they're most likely to target — the ones that have actually sold. Instead
+Sales gets `UPDATE (is_active, discontinued_at)`: `is_active = false` is "removed" from every
+listing of sellable items, `discontinued_at` records when, and nothing referencing the item is
+ever touched. `DELETE FROM items WHERE item_id = 50` (a retired item with history) as
+`sales_svc` fails with `permission denied for table items` — Sales is refused at the privilege
+layer before the FK would even get a chance to reject it (see `VERIFICATION.md` for why that
+distinction is worth spelling out).
+
+### Sales also needs a narrow `SELECT`, discovered empirically
+
+Postgres requires `SELECT` privilege on any column read by an `UPDATE`'s `WHERE` clause,
+independently of `UPDATE` privilege on the columns being written. This was not obvious from
+the brief and was found by testing, not by reading documentation in the abstract: with only
+`INSERT` and `UPDATE (is_active, discontinued_at)` granted, `UPDATE items SET is_active =
+false WHERE sku = '…'` failed with `permission denied for table items` until a column-level
+`SELECT` was added. The grant is kept to the minimum that lets Sales locate and check the item
+it's retiring — `item_id`, `sku`, `item_name` to find the row, `is_active`, `discontinued_at`
+to see its current state — deliberately excluding `cost`, `weight_kg`, and `manufacturer_id`,
+none of which "remove old items" needs to read.
+
+### Sequences: checked, and correctly absent
+
+The task calls out granting sequence `USAGE` "only where a role actually inserts." Tested
+directly: `items.item_id` is `GENERATED ALWAYS AS IDENTITY`, and a role holding only
+table-level `INSERT` succeeded inserting a new item with **no** sequence grant at all —
+identity columns generate their value internally without a sequence-privilege check on the
+inserting role, unlike a hand-rolled `serial` + `nextval()`. No `GRANT ... ON SEQUENCE`
+statement appears in `04_roles.sql`; that's the tested answer, not an oversight.
+
+## 5. What was deliberately omitted, and why
+
+- **Row-level security (S3.6).** Considered and rejected. Every requirement in the brief
+  partitions access by *columns and verbs* (Logistics: which columns of `transactions` it can
+  write; Analytics: which columns of `members` it can read at all; Sales: which verb on
+  `items`), never by *rows* — no team needs to see only some transactions, some members, or
+  some items and not others. `GRANT`/`REVOKE` already expresses the whole requirement. Adding
+  RLS policies on top would be policy surface enforcing nothing, and a maintenance burden with
+  no corresponding brief clause. Recorded so the absence reads as a decision, not a gap.
+- **No `DELETE` anywhere, for anyone, except the schema owner.** Logistics doesn't need it
+  (services, doesn't create or remove orders). Analytics doesn't need it (read-only by the
+  brief's own words). Sales' apparent need ("remove old items") is met by soft delete, per §4.
+- **Sales gets no visibility into `transactions` or `transaction_items` at all.** The brief's
+  Sales duties are entirely catalogue-scoped ("add new items", "remove old items"); nothing
+  says Sales sees order history, so nothing is granted there. Proven: both `SELECT` and
+  `UPDATE` on `transactions` are refused to `sales_svc`.
+- **`ALTER DEFAULT PRIVILEGES` scoped to `logistics_role` / `analytics_role` only.** Both are
+  broad-read roles already; extending that automatically to tables created later matches their
+  existing scope. `sales_role`'s access is deliberately narrow (one table, five columns) and
+  does not expand automatically just because a new table appears — a new table might not even
+  be catalogue-related.
+
+## 6. Re-running the proof
+
+```bash
+cd section2_database
+docker compose down -v          # drops the volume so initdb genuinely re-runs
+docker compose up -d --build
+# wait for the SECOND "database system is ready to accept connections" log line —
+# see section2_database/README.md; pg_isready alone reports ready too early.
+cd ..
+./section3_system_design/design1_database_access/verify_access.sh
+```
+
+`verify_access.sh` connects as `logistics_svc`, `analytics_svc`, and `sales_svc` in turn (dev
+passwords, see `04_roles.sql`) and runs every permitted and forbidden case listed above,
+printing `[PASS]`/`[FAIL]` per case with the real Postgres error text for every denial. It
+exits `0` only if every case matched its expected outcome — an unexpected success (a forbidden
+operation that worked) is treated as the finding it would be, not massaged into a pass.
+`CONTAINER`, `DB`, `ADMIN_USER`, `ADMIN_PASSWORD` are overridable environment variables if the
+container isn't named `section2_database-db-1`.
+
+The captured output of the last run against a freshly built container is in
+[`VERIFICATION.md`](VERIFICATION.md): **21 cases, 21 pass, 0 fail.**
