@@ -81,9 +81,20 @@ def archive_inputs(paths: Sequence[Path], archive_dir: Path, batch_id: str) -> l
     return [Path(shutil.move(str(path), destination / path.name)) for path in paths]
 
 
-def run_batch(batch_id: str, config: Config, archive: bool = True) -> BatchResult:
-    """Process every CSV currently in the drop folder as one consolidated batch."""
-    inputs = discover_input_files(config.incoming_dir)
+def run_batch(
+    batch_id: str,
+    config: Config,
+    archive: bool = True,
+    paths: Sequence[Path] | None = None,
+) -> BatchResult:
+    """Process a batch of CSVs: `paths` if given, otherwise the drop folder as-is.
+
+    A caller that already discovered the drop folder (the DAG) must pass that list
+    verbatim so the folder is globbed exactly once per run -- otherwise a file that
+    lands between discovery and this call would be processed here but missed by a
+    caller still working off the stale discovery, and reprocessed next run.
+    """
+    inputs = list(paths) if paths is not None else discover_input_files(config.incoming_dir)
     result = BatchResult(batch_id=batch_id, source_files=[p.name for p in inputs])
 
     if not inputs:

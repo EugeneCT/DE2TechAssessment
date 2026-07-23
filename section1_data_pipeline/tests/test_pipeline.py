@@ -83,6 +83,29 @@ def test_rerunning_the_same_batch_is_idempotent(real_datasets, config):
     assert len(list(config.successful_dir.glob("*.csv"))) == 1
 
 
+def test_explicit_paths_processes_only_those_files_and_ignores_the_rest(real_datasets, config):
+    """`paths` is authoritative: a file present in the drop folder but not passed
+    in must be neither processed nor archived -- the DAG relies on this so a file
+    landing after discovery is left alone for the next run instead of being
+    processed now and archived never."""
+    only_first = [config.incoming_dir / "applications_dataset_1.csv"]
+    result = run_batch(BATCH, config, paths=only_first)
+
+    assert result.source_files == ["applications_dataset_1.csv"]
+    assert result.input_rows == 1999
+    untouched = config.incoming_dir / "applications_dataset_2.csv"
+    assert untouched.exists(), "the file not passed in must be left in the drop folder"
+
+
+def test_omitting_paths_still_globs_the_drop_folder(real_datasets, config):
+    result = run_batch(BATCH, config)
+    assert sorted(result.source_files) == [
+        "applications_dataset_1.csv",
+        "applications_dataset_2.csv",
+    ]
+    assert result.input_rows == 4999
+
+
 def test_empty_drop_folder_is_a_no_op(config):
     result = run_batch(BATCH, config)
     assert result.input_rows == 0

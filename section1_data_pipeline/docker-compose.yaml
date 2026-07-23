@@ -5,6 +5,9 @@ x-airflow-common: &airflow-common
   image: apache/airflow:2.10.5-python3.12
   # Run as the host user (via AIRFLOW_UID from .env) instead of the image's baked-in
   # uid 50000, so the containers can write to the bind-mounted ./logs and ./data dirs.
+  # airflow-init runs as root and chowns those dirs to this uid first, so the stack
+  # starts whether or not .env exists. Without .env it defaults to 50000, so files it
+  # writes end up owned by uid 50000 on the host and may need sudo to delete later.
   user: "${AIRFLOW_UID:-50000}:0"
   environment: &airflow-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
@@ -39,12 +42,23 @@ services:
 
   airflow-init:
     <<: *airflow-common
+    # Unlike the other services, this one runs as root so it can chown the bind
+    # mounts (see the comment on `user` above) before anything else touches them.
+    user: "0:0"
+    # The image refuses to run pip as root (see docker-stack build docs) -- as root,
+    # `pip` resolves to a stub that always exits 1, so the entrypoint's implicit
+    # install of _PIP_ADDITIONAL_REQUIREMENTS would fail before our command below
+    # ever ran. This service only migrates the metadata DB and creates a user; it
+    # never imports the DAG, so it doesn't need polars/email-validator anyway.
+    environment:
+      <<: *airflow-env
+      _PIP_ADDITIONAL_REQUIREMENTS: ""
     # A single line, deliberately: this YAML folded scalar's continuation lines were
     # indented deeper than the first content line, so YAML preserved them as literal
     # newlines instead of folding to spaces -- bash then parsed "--firstname ..." and
     # "|| true" as separate malformed commands and airflow-init crash-looped on exit 2.
     command: >
-      bash -c "airflow db migrate && airflow users create --username admin --password admin --firstname Admin --lastname User --role Admin --email admin@example.com || true"
+      bash -c "mkdir -p /opt/airflow/logs /opt/airflow/data && chown -R ${AIRFLOW_UID:-50000}:0 /opt/airflow/logs /opt/airflow/data && airflow db migrate && airflow users create --username admin --password admin --firstname Admin --lastname User --role Admin --email admin@example.com || true"
     restart: on-failure
 
   airflow-webserver:

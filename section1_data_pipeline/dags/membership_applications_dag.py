@@ -6,6 +6,7 @@ package so it stays unit-testable without an Airflow runtime.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pendulum
@@ -14,6 +15,8 @@ from airflow.decorators import dag, task
 from membership_pipeline.config import load_config
 from membership_pipeline.ingest import discover_input_files
 from membership_pipeline.pipeline import archive_inputs, run_batch
+
+logger = logging.getLogger(__name__)
 
 
 @dag(
@@ -43,9 +46,15 @@ def membership_applications():
 
     @task
     def process(batch: dict) -> dict:
-        """Transform, validate and publish. Archiving is deliberately excluded."""
+        """Transform, validate and publish. Archiving is deliberately excluded.
+
+        Reprocesses exactly the files `discover` saw -- not a fresh glob -- so a
+        file landing after `discover` snapshotted the folder is left alone for the
+        next run instead of being processed now and archived never.
+        """
         config = load_config()
-        result = run_batch(batch["batch_id"], config, archive=False)
+        paths = [Path(f) for f in batch["files"]]
+        result = run_batch(batch["batch_id"], config, archive=False, paths=paths)
         return {
             "batch_id": result.batch_id,
             "input_rows": result.input_rows,
@@ -69,7 +78,14 @@ def membership_applications():
     def archive(summary: dict) -> list[str]:
         """The commit point: only reached once outputs are written and reconciled."""
         config = load_config()
-        paths = [Path(f) for f in summary["files"] if Path(f).exists()]
+        expected = [Path(f) for f in summary["files"]]
+        paths = [p for p in expected if p.exists()]
+        for missing in set(expected) - set(paths):
+            logger.warning(
+                "Batch %s: expected input %s was not found at archive time; "
+                "its data was already published but it will not be archived",
+                summary["batch_id"], missing,
+            )
         moved = archive_inputs(paths, config.archive_dir, summary["batch_id"])
         return [str(p) for p in moved]
 
