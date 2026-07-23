@@ -23,6 +23,8 @@ def is_rfc_valid_email(address: str) -> bool:
     try:
         validate_email(address, check_deliverability=False)
     except (EmailNotValidError, ValueError):
+        # EmailNotValidError already subclasses ValueError; the broader catch is
+        # deliberate and fail-closed, so any stray ValueError is also treated as invalid.
         return False
     return True
 

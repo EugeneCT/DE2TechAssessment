@@ -53,8 +53,23 @@ def test_tld_policy_is_case_insensitive():
     assert allowed("SOMEONE@EXAMPLE.COM", "tld") is True
 
 
-def test_tld_policy_is_not_fooled_by_com_inside_the_domain():
-    assert allowed("someone@com.example.org", "tld") is False
+@pytest.mark.parametrize(
+    "address",
+    [
+        # Contains ".com" as a substring but ends in a disallowed TLD -- a
+        # regression from suffix matching to substring matching would wrongly
+        # accept these.
+        "someone@example.com.org",
+        "someone@my.commerce.info",
+        "someone@host.netlify.biz",
+        # No ".com"/".net" substring at all, just a leading "com." label.
+        # Kept alongside the substring cases above since it pins a different,
+        # also-valid property of the domain.
+        "someone@com.example.org",
+    ],
+)
+def test_tld_policy_rejects_domains_containing_but_not_ending_in_the_tld(address):
+    assert allowed(address, "tld") is False
 
 
 @pytest.mark.parametrize(
