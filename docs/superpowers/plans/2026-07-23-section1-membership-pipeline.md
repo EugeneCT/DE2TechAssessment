@@ -2396,7 +2396,14 @@ The document must contain these sections, using the measured numbers verified ab
    `echo "AIRFLOW_UID=$(id -u)" > .env` — because the compose file runs every Airflow service
    as `${AIRFLOW_UID:-50000}:0` and the bind-mounted `logs/` and `data/` directories are owned
    by the host user. `.env.example` documents this; `.env` itself is git-ignored because the
-   value is host-specific. Skipping it produces a `PermissionError` on start.
+   value is host-specific. Skipping it no longer breaks the stack — `airflow-init` runs as root
+   and repairs ownership — but the host-side outputs then end up owned by uid 50000, which the
+   host user may need elevated permissions to remove.
+   The quick start must also tell the reader to **wait for the services to come up** before
+   checking the DAG. `_PIP_ADDITIONAL_REQUIREMENTS` installs polars and email-validator at
+   container start, so a check run seconds after `docker compose up` can report a transient
+   `ModuleNotFoundError: polars` that resolves itself. Say to wait for `docker compose ps` to
+   show the services healthy first.
 3. **Repository layout** — the file tree from this plan with a one-line purpose per module.
 4. **Success criteria** — the four rules from the brief, each with its reason code.
 5. **Assumptions and judgment calls**, each with its justification:
