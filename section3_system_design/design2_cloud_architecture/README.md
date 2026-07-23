@@ -347,12 +347,18 @@ shape of the architecture.
 - **GCS configurable dual-regions.** Dual-region buckets pair two regions on the same continent
   from a predefined list. Confirm which pairs are currently offered before assuming a specific
   one for the DR upgrade in §9.
-- **Policy tags and the catalog product name.** Column-level access control via policy tags is
-  real; the taxonomy has lived in Data Catalog, which Google has been folding into Dataplex
-  Universal Catalog. Check the current name before writing configuration.
-- **Cloud Run maximum request timeout** and **Cloud Run GPU region availability** are both
-  quoted from memory in §3. Neither is load-bearing, but both should be confirmed if the
-  processing profile turns out to be near either limit.
+- ~~**Policy tags and the catalog product name.**~~ **Verified against current documentation.**
+  BigQuery policy tags for column-level access control are **not** deprecated, and their
+  management remains within BigQuery. The surrounding catalog was renamed Data Catalog →
+  Dataplex Universal Catalog → **Knowledge Catalog** (10 April 2026), with API, client library,
+  CLI and IAM names unchanged. The mechanism this design depends on is stable.
+- ~~**Cloud Run maximum request timeout.**~~ **Verified:** default 5 minutes, configurable up to
+  **60 minutes (3600 s)**, after which the connection closes with a 504. Google recommends
+  implementing retries for anything beyond 15 minutes — relevant to §3's long-running processing
+  profile, and an argument for Cloud Run Jobs rather than a Service if any image genuinely
+  approaches that bound.
+- **Cloud Run GPU region availability** is still quoted from memory in §3. Not load-bearing, but
+  confirm it if the processing profile turns out to need GPUs.
 - **Pub/Sub subscription message retention maximum** has changed over time. Set it explicitly in
   Terraform rather than relying on the default, and do not assume the number in
   `architecture.md` §5 without checking.

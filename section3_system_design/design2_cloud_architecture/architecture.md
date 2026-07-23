@@ -364,9 +364,12 @@ Analysts are granted `roles/bigquery.dataViewer` on a dataset of **authorized vi
 the base table — the same reasoning as Design 1's Analytics team reading `v_member_profile`
 instead of `members`. Any field that could identify a person (uploader ID, tenant, original
 filename) carries a **policy tag** so column-level access is enforced by the platform rather
-than by convention. The tag taxonomy lives in Data Catalog, which Google has been folding into
-Dataplex Universal Catalog; the capability is real but check the current product name before
-writing configuration against it.
+than by convention. **Policy tags for BigQuery column-level access control are not deprecated and
+are managed within BigQuery itself** — verified against current documentation. The surrounding
+catalog product has been renamed twice: Data Catalog became Dataplex Universal Catalog, which
+became **Knowledge Catalog** on 10 April 2026, with the API, client library, CLI and IAM names
+left unchanged. So the mechanism this design relies on is stable; only the console's name for the
+catalog around it has moved.
 
 **Two writers, deliberately.** The processor writes enriched rows — dimensions, EXIF, derived
 object URI, processing duration — through the Storage Write API, because none of that exists
