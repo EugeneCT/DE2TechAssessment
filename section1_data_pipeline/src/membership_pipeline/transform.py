@@ -100,12 +100,19 @@ def add_derived_columns(df: pl.DataFrame) -> pl.DataFrame:
     """Apply every cleaning and derivation step to a raw application frame.
 
     Runs on all rows, including ones that will be rejected, so that the
-    unsuccessful output stays diagnosable for downstream engineers.
+    unsuccessful output stays diagnosable for downstream engineers. `date_of_birth`
+    and `mobile_no` are overwritten with their cleaned forms below, so
+    `raw_date_of_birth`/`raw_mobile_no` are emitted alongside them to preserve what
+    the applicant actually submitted -- every expression in this single
+    `with_columns` call is evaluated against the original frame, so aliasing over
+    `date_of_birth`/`mobile_no` here does not affect what the `raw_*` expressions see.
     """
     return df.with_columns(
         first_name_expr().alias("first_name"),
         last_name_expr().alias("last_name"),
         parse_dob_expr().alias("dob_parsed"),
+        pl.col("date_of_birth").alias("raw_date_of_birth"),
+        pl.col("mobile_no").alias("raw_mobile_no"),
         formatted_dob_expr().alias("date_of_birth"),
         normalised_mobile_expr().alias("mobile_no"),
         above_18_expr().alias("above_18"),

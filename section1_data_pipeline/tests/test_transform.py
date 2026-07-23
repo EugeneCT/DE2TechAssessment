@@ -4,9 +4,13 @@ import polars as pl
 import pytest
 
 from membership_pipeline.transform import (
+    above_18_expr,
+    add_derived_columns,
     core_name_expr,
     first_name_expr,
+    formatted_dob_expr,
     last_name_expr,
+    normalised_mobile_expr,
     parse_dob_expr,
 )
 
@@ -117,9 +121,6 @@ def test_empty_name_yields_empty_parts():
     assert split_one("   ") == ("", "")
 
 
-from membership_pipeline.transform import normalised_mobile_expr
-
-
 def mobile_one(raw: str) -> str:
     df = pl.DataFrame({"mobile_no": [raw]}, schema={"mobile_no": pl.String})
     return df.select(normalised_mobile_expr().alias("m")).item()
@@ -140,13 +141,6 @@ def test_mobile_leading_zeros_are_preserved():
 
 def test_assorted_punctuation_is_stripped_from_mobile():
     assert mobile_one("+65 6655-1251") == "6566551251"
-
-
-from membership_pipeline.transform import (
-    above_18_expr,
-    add_derived_columns,
-    formatted_dob_expr,
-)
 
 
 def above_18_one(raw: str) -> bool:
@@ -192,3 +186,34 @@ def test_add_derived_columns_produces_the_full_schema():
     assert out["mobile_no"][0] == "66551251"
     assert out["above_18"][0] is True
     assert out["dob_parsed"].dtype == pl.Date
+
+
+def test_add_derived_columns_preserves_raw_dob_when_unparseable():
+    """A rejected row must keep what the applicant actually submitted."""
+    df = pl.DataFrame(
+        {
+            "name": ["Larry Grimes"],
+            "email": ["larry@example.com"],
+            "date_of_birth": ["garbage"],
+            "mobile_no": ["40601711"],
+        },
+        schema={c: pl.String for c in ("name", "email", "date_of_birth", "mobile_no")},
+    )
+    out = add_derived_columns(df)
+    assert out["date_of_birth"][0] is None
+    assert out["raw_date_of_birth"][0] == "garbage"
+
+
+def test_add_derived_columns_preserves_raw_mobile_alongside_normalised():
+    df = pl.DataFrame(
+        {
+            "name": ["Larry Grimes"],
+            "email": ["larry@example.com"],
+            "date_of_birth": ["14-03-1973"],
+            "mobile_no": ["6655 1251"],
+        },
+        schema={c: pl.String for c in ("name", "email", "date_of_birth", "mobile_no")},
+    )
+    out = add_derived_columns(df)
+    assert out["mobile_no"][0] == "66551251"
+    assert out["raw_mobile_no"][0] == "6655 1251"
