@@ -2,12 +2,55 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import polars as pl
+
+from membership_pipeline.config import Config
+from membership_pipeline.ingest import discover_input_files, read_applications
+from membership_pipeline.membership import membership_id_expr
+from membership_pipeline.transform import add_derived_columns
+from membership_pipeline.validate import add_rejection_reasons
+
+logger = logging.getLogger(__name__)
+
+SHARED_COLUMNS: tuple[str, ...] = (
+    "first_name",
+    "last_name",
+    "date_of_birth",
+    "email",
+    "mobile_no",
+    "above_18",
+)
+SUCCESS_COLUMNS: tuple[str, ...] = (*SHARED_COLUMNS, "membership_id")
+
+# The unsuccessful file also carries the applicant's original, untransformed values.
+# `add_derived_columns` overwrites date_of_birth and mobile_no in place, so without
+# these a row rejected as dob_unparseable would show an empty date_of_birth and no
+# trace of what the applicant actually typed -- exactly what a human diagnosing the
+# rejection needs. Successful rows never need them.
+FAILURE_COLUMNS: tuple[str, ...] = (
+    *SHARED_COLUMNS,
+    "raw_date_of_birth",
+    "raw_mobile_no",
+    "rejection_reasons",
+)
+
+
+@dataclass
+class BatchResult:
+    batch_id: str
+    input_rows: int = 0
+    successful_rows: int = 0
+    unsuccessful_rows: int = 0
+    source_files: list[str] = field(default_factory=list)
+    successful_path: Path | None = None
+    unsuccessful_path: Path | None = None
 
 
 def atomic_write_csv(df: pl.DataFrame, path: Path) -> None:
@@ -36,3 +79,43 @@ def archive_inputs(paths: Sequence[Path], archive_dir: Path, batch_id: str) -> l
     destination = archive_dir / batch_id
     destination.mkdir(parents=True, exist_ok=True)
     return [Path(shutil.move(str(path), destination / path.name)) for path in paths]
+
+
+def run_batch(batch_id: str, config: Config, archive: bool = True) -> BatchResult:
+    """Process every CSV currently in the drop folder as one consolidated batch."""
+    inputs = discover_input_files(config.incoming_dir)
+    result = BatchResult(batch_id=batch_id, source_files=[p.name for p in inputs])
+
+    if not inputs:
+        logger.info("Batch %s: drop folder is empty, nothing to do", batch_id)
+        return result
+
+    raw = read_applications(inputs)
+    result.input_rows = raw.height
+
+    processed = add_rejection_reasons(
+        add_derived_columns(raw), config.email_domain_policy
+    )
+
+    successful = processed.filter(pl.col("rejection_reasons") == "").with_columns(
+        membership_id_expr().alias("membership_id")
+    )
+    unsuccessful = processed.filter(pl.col("rejection_reasons") != "")
+
+    result.successful_rows = successful.height
+    result.unsuccessful_rows = unsuccessful.height
+
+    result.successful_path = config.successful_dir / f"successful_{batch_id}.csv"
+    result.unsuccessful_path = config.unsuccessful_dir / f"unsuccessful_{batch_id}.csv"
+    atomic_write_csv(successful.select(*SUCCESS_COLUMNS), result.successful_path)
+    atomic_write_csv(unsuccessful.select(*FAILURE_COLUMNS), result.unsuccessful_path)
+
+    if archive:
+        archive_inputs(inputs, config.archive_dir, batch_id)
+
+    logger.info(
+        "Batch %s: %d rows in -> %d successful, %d unsuccessful (policy=%s)",
+        batch_id, result.input_rows, result.successful_rows,
+        result.unsuccessful_rows, config.email_domain_policy,
+    )
+    return result
