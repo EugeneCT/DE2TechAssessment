@@ -151,6 +151,25 @@ Recomputed independently of the pipeline — use these to sanity-check any imple
 Under the *literal* `@emailprovider.com/.net` reading the successful count is **0**, which is
 why that reading is rejected.
 
+## Delivery status
+| # | Deliverable | Status |
+|---|---|---|
+| 1 | Section 1 — data pipeline | **Done.** 4,999 → 706 successful / 4,293 unsuccessful; 124 tests; Airflow DAG verified in Docker from a clean clone |
+| 2 | Section 2 — PostgreSQL database + ER diagram + SQL | Not started |
+| 3 | Section 3 Design 1 — RBAC | Not started |
+| 4 | Section 3 Design 2 — GCP image-processing architecture | Not started |
+
+## PENDING CLEANUP — do this only after all four deliverables are done
+The user has decided (2026-07-23) to retire the AI-tooling scaffold before submission, but
+**not until every section is complete**, since these files are still working artifacts:
+- **Keep** `docs/superpowers/specs/2026-07-23-section1-pipeline-design.md` — a genuine design
+  document; the final reviewer rated it an asset. Move it to a plainly-named `docs/design/` path.
+- **Delete** `docs/superpowers/plans/` — execution scripts (checkboxes, literal `git commit`
+  blocks), not design artifacts.
+- **Delete** `CLAUDE.md` (this file) and `.superpowers/`.
+- **Leave commit trailers alone.** Stripping `Co-Authored-By` / `Claude-Session` would rewrite
+  every commit SHA for cosmetic gain.
+
 ## Settled decisions (confirmed with the user)
 | Area | Decision |
 |---|---|
