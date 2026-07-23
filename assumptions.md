@@ -529,6 +529,36 @@ audit table. Recorded here so the omissions are legibly deliberate rather than o
 
 ---
 
+## Section 3 — design decisions
+
+**Not yet built.** The decisions below are settled; the implementation follows.
+
+### Design 1 — database access strategy
+
+| # | Assumption | Reasoning |
+|---|---|---|
+| S3.1 | **Group roles hold the grants; login roles inherit by membership** | Keeps the grant matrix the unit of review. Revoking a person is a `REVOKE ... FROM` on membership, never an edit to a permission — so access can be removed without anyone re-reasoning about the privilege model |
+| S3.2 | **Logistics gets column-level `UPDATE (status, completed_at)`, not table-level** | The brief says "update the table for completed transactions". A table-level grant would also let Logistics rewrite `member_id`, retroactively reassigning an order to a different member. The column list is what makes the privilege match the sentence |
+| S3.3 | **Analytics reads PII-free views, never base tables** | "Analysis on the sales and membership status" needs no email, mobile number or date of birth. Least privilege applies to columns, not just to verbs — granting `SELECT` on `members` would hand an analytics account the entire PII set to answer a question that never needs it |
+| S3.4 | **Sales' "remove old items" is `UPDATE (is_active, discontinued_at)`, not `DELETE`** | A hard delete violates the foreign key from `transaction_items`, which is exactly why Section 2 chose `ON DELETE RESTRICT` (S2.3). Granting `DELETE` would hand Sales a privilege that fails on every item with sales history — 10 of 200 in the seed. Soft delete is both the working mechanism and the safe one |
+| S3.5 | **`REVOKE ALL ON SCHEMA public FROM PUBLIC`, plus `ALTER DEFAULT PRIVILEGES`** | Without the second, a table created next month sits outside the scheme entirely and silently inherits whatever the creator's defaults were. This is the part of a grant strategy that is usually missing |
+| S3.6 | **Row-level security considered and rejected** | No requirement partitions rows by team — all three teams need all rows and differ only in columns and verbs. RLS would add policy surface with nothing to enforce. Recorded so the omission reads as deliberate |
+| S3.7 | **The roles are applied to the running database and proven** | A permission scheme nobody executed is a claim, and column-level grants are easy to get subtly wrong. Each role will be exercised against the live Section 2 container with both the permitted and the forbidden operations, and the real Postgres errors captured |
+
+### Design 2 — cloud architecture
+
+| # | Assumption | Reasoning |
+|---|---|---|
+| S3.8 | **GCP** | Chosen from the three the brief offers. Object Lifecycle Management expresses the 7-day purge as a one-line rule, and BigQuery + Looker is the cleanest answer to "a Business Intelligence resource" |
+| S3.9 | **Kafka is self-hosted on GKE with the Strimzi operator** | The brief says "this Kafka stream has to be managed by the company's engineers". That sentence only does work if the engineers operate it, which rules out a provider-run service. GKE + Strimzi keeps that ownership while still giving rolling upgrades, multi-zone HA and autoscaling — a bare VM would satisfy the wording but contradict four of the brief's own best-practice criteria |
+| S3.10 | **Claim-check: image bytes do not travel through Kafka** | **The consequential one.** Kafka's default `max.message.bytes` is ~1 MB and images routinely exceed it; carrying bytes through brokers stores every image three times on expensive disk via replication, degrades replication throughput, and makes retention tuning painful. The producer writes the blob to GCS and publishes a ~1 KB message holding the URI and metadata. This departs from a literal reading of "a Kafka stream that uploads images", so the literal alternative is documented alongside it with the arithmetic that ruled it out |
+| S3.11 | **The 7-day purge needs two mechanisms, not one** | The brief says images *and their metadata*. GCS Object Lifecycle deletes the objects; BigQuery **partition expiration** deletes the metadata. A design that sets only the bucket rule leaves metadata behind indefinitely — a compliance miss that is easy to ship and hard to notice |
+| S3.12 | **Uploads use signed URLs; bytes never transit the API** | The API issues a signed URL and the client writes straight to GCS. Compute never handles the payload, so throughput is not bounded by container memory or request timeouts and egress is not paid twice |
+| S3.13 | **Terraform is written and validated, never applied** | There is no GCP project or credential here, so `apply` is impossible. `terraform init -backend=false`, `validate` and `fmt -check` are verifiable offline and will be run. The documentation will say **validated, never applied** — it must not imply anything was deployed |
+| S3.14 | **The diagram ships as draw.io, PNG, and Mermaid** | `.drawio` is one of the three formats the brief names and stays editable; the PNG serves anyone who will not open it; the Mermaid version renders inline when browsing the repo on GitHub. The `.drawio` XML is hand-authored, since no drawio CLI is available here — so it needs eyeballing before it is called done |
+
+---
+
 ## Environment
 
 | Assumption | Detail |
