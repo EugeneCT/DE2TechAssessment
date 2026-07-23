@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import polars as pl
 
+from membership_pipeline.config import HONORIFIC_PREFIXES, HONORIFIC_SUFFIXES
+
 # The separator carries the day/month convention in this feed: slash-with-year-last
 # is month-first, dash-with-year-last is day-first. 978 rows have both leading fields
 # <= 12 and are only resolvable by this rule, so the patterns are matched strictly and
@@ -28,3 +30,40 @@ def parse_dob_expr() -> pl.Expr:
             raw.str.to_date(fmt, strict=False)
         )
     return expr.otherwise(None)
+
+
+def _alternation(tokens: frozenset[str]) -> str:
+    """Build a regex alternation from literal tokens, longest first.
+
+    Longest-first matters so that `III` is tried before `II`; otherwise the
+    shorter alternative wins and leaves a stray `I` behind.
+    """
+    escaped = (token.replace(".", r"\.") for token in tokens)
+    return "|".join(sorted(escaped, key=len, reverse=True))
+
+
+# `(?i)` is an inline case-insensitivity flag. Anchoring to a word boundary plus
+# whitespace prevents a real name token from being eaten -- "Ivy Nelson" keeps
+# "Ivy" because the suffix pattern requires the token to stand alone at the end.
+PREFIX_PATTERN = rf"(?i)^({_alternation(HONORIFIC_PREFIXES)})\s+"
+SUFFIX_PATTERN = rf"(?i)\s+({_alternation(HONORIFIC_SUFFIXES)})$"
+
+
+def core_name_expr() -> pl.Expr:
+    """The applicant's name with honorific prefixes and suffixes removed."""
+    return (
+        pl.col("name")
+        .str.strip_chars()
+        .str.replace_all(r"\s+", " ")
+        .str.replace(PREFIX_PATTERN, "")
+        .str.replace(SUFFIX_PATTERN, "")
+        .str.strip_chars()
+    )
+
+
+def first_name_expr() -> pl.Expr:
+    return core_name_expr().str.split(" ").list.first().fill_null("")
+
+
+def last_name_expr() -> pl.Expr:
+    return core_name_expr().str.split(" ").list.last().fill_null("")

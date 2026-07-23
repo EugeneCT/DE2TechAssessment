@@ -3,7 +3,12 @@ from datetime import date
 import polars as pl
 import pytest
 
-from membership_pipeline.transform import parse_dob_expr
+from membership_pipeline.transform import (
+    core_name_expr,
+    first_name_expr,
+    last_name_expr,
+    parse_dob_expr,
+)
 
 
 def parse_one(raw: str):
@@ -41,3 +46,56 @@ def test_surrounding_whitespace_is_tolerated():
 )
 def test_unparseable_values_return_null(raw):
     assert parse_one(raw) is None
+
+
+def split_one(raw: str) -> tuple[str, str]:
+    df = pl.DataFrame({"name": [raw]}, schema={"name": pl.String})
+    row = df.select(
+        first_name_expr().alias("first"), last_name_expr().alias("last")
+    ).row(0)
+    return row
+
+
+def core_one(raw: str) -> str:
+    df = pl.DataFrame({"name": [raw]}, schema={"name": pl.String})
+    return df.select(core_name_expr().alias("core")).item()
+
+
+def test_plain_two_token_name():
+    assert split_one("William Dixon") == ("William", "Dixon")
+
+
+@pytest.mark.parametrize(
+    "prefix", ["Mr.", "Mrs.", "Ms.", "Miss", "Dr."]
+)
+def test_prefixes_are_stripped(prefix):
+    assert split_one(f"{prefix} Scott Martinez") == ("Scott", "Martinez")
+
+
+@pytest.mark.parametrize(
+    "suffix", ["MD", "DDS", "DVM", "PhD", "Jr.", "Sr.", "II", "III", "IV"]
+)
+def test_suffixes_are_stripped(suffix):
+    assert split_one(f"Arthur Hall {suffix}") == ("Arthur", "Hall")
+
+
+def test_prefix_and_suffix_together():
+    assert core_one("Mr. Larry Grimes MD") == "Larry Grimes"
+    assert split_one("Mr. Larry Grimes MD") == ("Larry", "Grimes")
+
+
+def test_stripping_is_case_insensitive():
+    assert split_one("DR. samuel THOMPSON phd") == ("samuel", "THOMPSON")
+
+
+def test_ordinary_name_that_looks_like_a_suffix_is_not_over_stripped():
+    """'Ivy' starts with the letters of 'IV' but is a real name token."""
+    assert split_one("Ivy Nelson") == ("Ivy", "Nelson")
+
+
+def test_surrounding_and_repeated_whitespace_is_normalised():
+    assert split_one("  Kristen   Horn  ") == ("Kristen", "Horn")
+
+
+def test_empty_name_yields_empty_parts():
+    assert split_one("   ") == ("", "")
