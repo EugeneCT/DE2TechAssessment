@@ -16,6 +16,12 @@
 
 BEGIN;
 
+-- Required for the EXCLUDE constraint on item_prices below: GiST does not index a
+-- plain equality on bigint without it. Ships with the official postgres:16 image, so
+-- no Dockerfile change is needed -- verified by listing
+-- /usr/share/postgresql/16/extension/.
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+
 -- ---------------------------------------------------------------------------
 -- manufacturers
 -- ---------------------------------------------------------------------------
@@ -73,6 +79,33 @@ CREATE TABLE items (
     -- No UNIQUE (item_name, manufacturer_id): sku already carries identity, and this
     -- constraint would block legitimate variants (e.g. two pack sizes of one product
     -- from the same manufacturer) that legitimately share a name.
+);
+
+-- ---------------------------------------------------------------------------
+-- item_prices
+-- What an item sold for, and when. This is the sole source of truth for
+-- catalogue price: items carries no cost column, so the current price and the
+-- price history cannot disagree. See assumptions.md S2.23.
+--
+-- valid_period is a range rather than a valid_from/valid_to pair so that the
+-- EXCLUDE constraint below can make overlapping history *unrepresentable*,
+-- instead of merely checkable. The first interval for an item is unbounded
+-- below; the current interval is unbounded above, which is what v_items_current
+-- selects on.
+-- ---------------------------------------------------------------------------
+CREATE TABLE item_prices (
+    item_price_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    item_id        BIGINT NOT NULL REFERENCES items (item_id) ON DELETE RESTRICT,
+    unit_price     NUMERIC(12, 2) NOT NULL CHECK (unit_price >= 0),
+    valid_period   TSTZRANGE NOT NULL,
+    -- An empty range overlaps nothing, so it would slip past the EXCLUDE below
+    -- while pricing exactly zero instants. Reject it.
+    CHECK (NOT isempty(valid_period)),
+    -- Two prices for one item can never be in force at the same instant. This is
+    -- also what makes repricing impossible for a role holding only INSERT: the
+    -- open interval overlaps every future interval, so the INSERT is rejected
+    -- with 23P01. See 04_roles.sql and assumptions.md S2.24.
+    EXCLUDE USING gist (item_id WITH =, valid_period WITH &&)
 );
 
 -- ---------------------------------------------------------------------------
@@ -149,6 +182,40 @@ FROM transactions t
 JOIN members m ON m.member_id = t.member_id
 LEFT JOIN transaction_items ti ON ti.transaction_id = t.transaction_id
 GROUP BY t.transaction_id, t.member_id, m.membership_id, t.status, t.transacted_at;
+
+-- ---------------------------------------------------------------------------
+-- v_items_current
+-- The brief lists four things known per item: Item Name, Manufacturer Name,
+-- Cost, Weight. Since price moved to item_prices, this view is where all four
+-- appear together again.
+--
+-- The price column is named selling_price, not cost: "Cost" is ambiguous between
+-- the price charged to a customer and cost of goods sold, and assumptions.md
+-- S2.14 resolves it as the former. The brief's own term is preserved in the
+-- COMMENT below rather than in a column name that would re-open the ambiguity.
+--
+-- INNER JOIN to item_prices, deliberately: an item with no price row is not
+-- sellable, so it should not appear in a catalogue listing. See S2.25.
+-- ---------------------------------------------------------------------------
+CREATE VIEW v_items_current AS
+SELECT
+    i.item_id,
+    i.sku,
+    i.item_name,
+    m.manufacturer_name,
+    p.unit_price AS selling_price,
+    i.weight_kg,
+    i.is_active,
+    i.discontinued_at
+FROM items i
+JOIN manufacturers m ON m.manufacturer_id = i.manufacturer_id
+JOIN item_prices  p ON p.item_id = i.item_id
+                   AND upper(p.valid_period) IS NULL;
+
+COMMENT ON VIEW v_items_current IS
+    'Current catalogue. Maps the brief''s four per-item attributes: Item Name -> item_name, '
+    'Manufacturer Name -> manufacturer_name, Cost -> selling_price, Weight (kg) -> weight_kg. '
+    '"Cost" is read as the customer-facing selling price, not cost of goods sold (assumptions.md S2.14).';
 
 -- ---------------------------------------------------------------------------
 -- Indexes
