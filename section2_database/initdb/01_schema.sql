@@ -166,13 +166,24 @@ CREATE INDEX idx_transactions_status_transacted_at
 COMMENT ON INDEX idx_transactions_status_transacted_at IS
     'Status-filtered, recency-ordered transaction scans (e.g. pending/completed worklists).';
 
--- INCLUDE (quantity) lets "top 3 most frequently bought items"
--- (GROUP BY item_id, SUM(quantity)) run as an index-only scan on transaction_items,
--- never touching the heap.
+-- Measured against EXPLAIN (ANALYZE, BUFFERS) at 180,504 transaction_items rows /
+-- 200 items (queries/RESULTS.md, "idx_transaction_items_item_id"). It does NOT give
+-- query 02 an index-only scan the way the original comment here claimed: the query
+-- also reports order_count = COUNT(DISTINCT transaction_id), and transaction_id is
+-- not part of this index, so every probe still visits the heap. What it does instead:
+-- the index hands the planner item_id-ordered input, so the required (item_id,
+-- transaction_id) sort for the DISTINCT runs as an Incremental Sort per group rather
+-- than one full external sort of all 180,504 rows. Measured effect of dropping it:
+-- the plan falls back to a Hash Join + external merge sort that spills ~11MB to disk
+-- (work_mem is 4MB), and execution time rises from ~127-139ms to ~199-212ms (+~55%).
+-- Buffers alone look worse with the index (145,389 shared hits vs 1,867 + disk
+-- temp read=1,389/written=1,393) because a Nested Loop probes it once per item, but
+-- those are cache hits, not disk reads, and the wall-clock time is the real signal
+-- here: kept for the measured latency win, not for the index-only-scan claim.
 CREATE INDEX idx_transaction_items_item_id
     ON transaction_items (item_id) INCLUDE (quantity);
 COMMENT ON INDEX idx_transaction_items_item_id IS
-    'Index-only scan support for the required "top 3 most frequently bought items" aggregate.';
+    'Avoids an external disk sort for "top 3 most frequently bought items" (order_count needs a heap visit; not index-only -- see queries/RESULTS.md).';
 
 -- Serves item lookups/listings scoped to one manufacturer, and the FK-RESTRICT
 -- dependent-row check on items.manufacturer_id.
@@ -180,14 +191,17 @@ CREATE INDEX idx_items_manufacturer_id ON items (manufacturer_id);
 COMMENT ON INDEX idx_items_manufacturer_id IS
     'Speeds up per-manufacturer item listings and the FK-RESTRICT dependent-row check on manufacturers deletes.';
 
--- PROVISIONAL. Intended to make "top 10 members by spending"
--- (transactions JOIN transaction_items GROUP BY member_id via line_price) an
--- index-only scan on transaction_items. Not yet measured against EXPLAIN ANALYZE on
--- real data volumes -- a later task should confirm the planner actually chooses it
--- over the (transaction_id, item_id) unique index before keeping it. Drop it if unused.
-CREATE INDEX idx_transaction_items_txn_covering
-    ON transaction_items (transaction_id) INCLUDE (line_price);
-COMMENT ON INDEX idx_transaction_items_txn_covering IS
-    'PROVISIONAL: intended for index-only "top 10 spenders" aggregation. Verify planner usage before keeping.';
+-- REMOVED after measurement (queries/RESULTS.md, "idx_transaction_items_txn_covering").
+-- This index was provisional, on the theory that it would make "top 10 members by
+-- spending" an index-only scan on transaction_items. At 180,504 transaction_items
+-- rows / 60,000 transactions, EXPLAIN (ANALYZE, BUFFERS) on query 01 shows the
+-- planner never chooses it: it prefers a Parallel Seq Scan feeding a Hash Join over
+-- both a Nested Loop and an index-only path, because the query touches the large
+-- majority of transaction_items rows regardless (41,970 of 60,000 transactions are
+-- 'completed'), which is exactly the case a sequential scan is the correct plan for.
+-- Dropping the index left the plan, the buffer count (shared hit=2,967 in both
+-- cases), and the execution time unchanged. An index the planner never selects at
+-- realistic volume only costs write throughput and storage on every insert/update to
+-- transaction_items, so it was removed rather than kept as a hedge.
 
 COMMIT;
