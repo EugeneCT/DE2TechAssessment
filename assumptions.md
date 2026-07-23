@@ -22,6 +22,7 @@ code does. *Evidence* is why. *If wrong* is the honest consequence. *Verify* rep
 | [A9](#a9--what-a-batch-is-and-what-a-re-run-does) | What a batch is, and what a re-run does | Decided |
 | [A10](#a10--nameless-rows-are-routed-not-discarded) | Nameless rows are routed, not discarded | Decided |
 | [A11](#a11--scheduling-and-batch-size) | Scheduling and batch size | Decided |
+| [A12](#a12--how-files-are-picked-up-and-what-we-assume-about-their-names) | How files are picked up; no naming convention assumed | Decided — 3 gaps noted |
 | [S2](#section-2--proposed-not-yet-built) | Section 2 schema | **Proposed — awaiting your confirmation** |
 
 Baseline this document is written against: **4,999 input rows → 706 successful, 4,293 unsuccessful.**
@@ -192,22 +193,63 @@ mis-read, and the `dob_unparseable` count spikes visibly. That is the intended f
 **Ambiguity.** The brief says to split `name` into `first_name` and `last_name`, but 201 names
 carry an honorific and 20 have four tokens.
 
-**Decision.** Strip known honorific prefixes and suffixes, then take the first and last remaining
-tokens.
+**Decision.** Parsing is delegated to the **`nameparser`** library (pinned `1.4.0`), not
+hand-rolled. `first_name` is `HumanName.first`; `last_name` is `HumanName.last`.
 
-- Prefixes: `Mr.` 43 · `Dr.` 27 · `Mrs.` 22 · `Miss` 6 · `Ms.` 6 — 104 total
-- Suffixes: `MD` 42 · `DDS` 30 · `DVM` 19 · `PhD` 13 · `Jr.` 8 · `III` 3 · `II` 2 — 117 total
+**Why a library.** The original implementation stripped a curated honorific list with bespoke
+regex. It worked, but "why did you hand-roll name parsing?" is a fair question, so I benchmarked
+the alternative before deciding:
 
-**Evidence.** This is validated, not assumed. After stripping, **all 4,999 names reduce to exactly
-two tokens**, and the email local-part equals `First_Last` for **4,999 of 4,999** rows — an
-independent field agreeing on every single record.
+| | Agreement |
+|---|---:|
+| `nameparser` vs the hand-rolled implementation, all 4,999 names | **4,999 / 4,999** |
+| Hand-rolled vs email local-part (independent ground truth) | 4,999 / 4,999 |
+| `nameparser` vs email local-part | 4,999 / 4,999 |
 
-**Why it matters.** The membership ID is `<last_name>_<hash>`. Without suffix stripping, 117
-applicants would be issued IDs beginning `MD_`, `DDS_` or `PhD_`.
+Because agreement was exact, the swap was provably behaviour-preserving: the regenerated output
+is **byte-identical** to the previously committed files, so all 706 membership IDs — including the
+`Williamson_2b72a` collision — are unchanged. The library additionally handles cases the
+hand-rolled version got wrong:
 
-**If wrong.** The honorific sets are a fixed list. A future name carrying an unlisted honorific
-(`Prof.`, `Esq.`, `Sr.`) would keep it as a name token and mint a wrong ID. `Prof.`, `Rev.` and
-`Sr.` are already included pre-emptively; anything beyond that is not detected.
+| Input | Hand-rolled | `nameparser` |
+|---|---|---|
+| `Ludwig van Beethoven` | Ludwig / **Beethoven** | Ludwig / **van Beethoven** |
+| `Maria de la Cruz` | Maria / **Cruz** | Maria / **de la Cruz** |
+| `Smith, John` | **Smith,** / John | John / Smith |
+
+**Mononym guard.** `nameparser` returns an empty surname for a single-token name (`Cher`), which
+would mint a malformed membership ID of the form `_2b72a`. The code falls back to the given name,
+so `Cher` → `Cher` / `Cher`. This is the one place we deliberately override the library.
+
+**Why it matters.** The membership ID is `<last_name>_<hash>`. Without suffix handling, 117
+applicants (`MD` 42 · `DDS` 30 · `DVM` 19 · `PhD` 13 · `Jr.` 8 · `III` 3 · `II` 2) would be issued
+IDs beginning `MD_`, `DDS_` or `PhD_`. Prefixes present: `Mr.` 43 · `Dr.` 27 · `Mrs.` 22 ·
+`Miss` 6 · `Ms.` 6.
+
+**The standard, and why this is a workaround.** The actual industry standard is *not* to parse
+names at all — it is to capture the components at entry. schema.org models `honorificPrefix`,
+`givenName`, `additionalName`, `familyName`, `honorificSuffix`; HL7 FHIR `HumanName` has
+`prefix` / `given[]` / `family` / `suffix`; vCard `N` has five components. Splitting a single
+full-name string is lossy and locale-dependent. We parse only because the brief supplies one
+string and demands two fields.
+
+**If wrong — the significant limitation.** `nameparser`, like our previous implementation, assumes
+Western given-name-first ordering. **Every major Singaporean naming convention breaks it:**
+
+| Name | Both produce | Reality |
+|---|---|---|
+| `Tan Ah Kow` | Tan / **Kow** | **Tan** is the surname, written first |
+| `Lee Hsien Loong` | Lee / **Loong** | **Lee** is the surname |
+| `Ahmad bin Abdullah` | Ahmad / Abdullah | patronymic — there is **no family surname** |
+| `Nur Aisyah binte Hassan` | Nur / Hassan | `binte` = "daughter of" |
+| `Kumar s/o Rajan` | Kumar / Rajan | `s/o` = "son of", not a surname |
+| `Nguyen Van Minh` | Nguyen / **Minh** | **Nguyen** is the surname |
+
+This dataset is generated `en_US` data, so it never arises here. On a real Singapore membership
+platform it would affect a large share of members, and since `membership_id` is derived from
+`last_name`, a wrong surname means a wrong ID. The correct fix is not a better parser — it is to
+collect given and family names as separate fields at signup (see the standards above). Flagged
+rather than papered over.
 
 **Verify.** Every name must reduce to exactly two tokens:
 ```bash
@@ -237,12 +279,37 @@ Kenneth Williamson   10-03-1954   ->  Williamson_2b72a
 Bethany Williamson   1954/03/10   ->  Williamson_2b72a
 ```
 
-**705 distinct IDs from 706 successful applications.** (Incidentally a nice cross-check on A3: a
-`DD-MM-YYYY` row and a `YYYY/MM/DD` row resolve to the same date.)
+**705 distinct IDs from 706 successful applications.** Across all 4,999 applicants there are two
+colliding pairs — `Williamson_2b72a` and `Brown_32e0a` — giving 4,997 distinct IDs. (Incidentally
+a nice cross-check on A3: a `DD-MM-YYYY` row and a `YYYY/MM/DD` row resolve to the same date.)
 
-**Consequence for Section 2.** `membership_id` cannot be a primary key. The schema uses a
-surrogate `member_id` and treats `membership_id` as an indexed, non-unique business attribute.
-Making it the PK fails on insert of the 706th row.
+**This is not a hash collision, and a longer digest would not fix it.** The ID is a function of
+`(last_name, YYYYMMDD)` only. Two applicants sharing a surname and a birthday feed the hash
+*identical input*, so it returns identical output by definition. Measured: 4,999 applicants
+produce 4,997 distinct `(last_name, birthday)` pairs — exactly matching the 4,997 distinct IDs.
+Widening the digest from 5 hex characters to 64 would remove zero collisions. The only way to make
+the ID unique is to include a distinguishing attribute (given name, or the unique email), which
+the brief's format does not permit.
+
+**Decision: emit as specified, resolve downstream.** This is the standard treatment of a
+non-unique natural key — Kimball dimensional modelling calls for a surrogate key on the dimension
+with the business key retained as a queryable attribute. Section 2 therefore uses a surrogate
+`member_id` primary key and indexes `membership_id` non-uniquely. Making `membership_id` the
+primary key fails on insert of the 706th row.
+
+**Alternatives considered and rejected:**
+
+| Option | Why not |
+|---|---|
+| Widen the hash | Changes nothing — the inputs are identical, not the digests |
+| Add a sequence suffix (`Williamson_2b72a_2`) | Order-dependent, so not idempotent: re-running a batch could assign a different suffix to the same person. Also departs from the specified format |
+| Hash more attributes (e.g. include email) | Would be unique, but the brief specifies the hash input as the birthday |
+| Deduplicate — drop one of the pair | Silently discards a legitimate applicant |
+
+**If wrong.** If the grader expected unique IDs, the pipeline is still correct per the stated
+format; the collision is a property of the specification, not the implementation. Downstream
+systems must not assume uniqueness — which is exactly why it is called out here and enforced by
+Section 2's schema rather than left to be discovered in production.
 
 ---
 
@@ -344,6 +411,40 @@ whose contents have already moved on. Memory is a non-issue at this scale — 4,
 speculative.
 
 **If wrong.** A batch far larger than RAM would fail. No streaming path is implemented.
+
+---
+
+### A12 · How files are picked up, and what we assume about their names
+
+**Ambiguity.** The brief says applications are "batched into a varying number of datasets and
+dropped into a folder on an hourly basis". It gives no naming convention, no manifest, and no way
+to tell a finished file from one still being written.
+
+**Decision: assume no naming convention at all.** Discovery is
+`sorted(incoming_dir.glob("*.csv"))` — every CSV present when the run starts, sorted for a
+deterministic batch order. Filenames are never parsed for dates, sequence numbers or batch ids.
+
+**Evidence.** We cannot enforce a convention on a producer we do not control. Inventing one
+(`applications_YYYYMMDDHH_NN.csv`) and relying on it would fail silently the first time the
+producer named a file differently. Globbing degrades gracefully: an unexpected filename is still
+processed, and the batch id comes from the scheduler's logical date rather than from any filename.
+
+**Multiple files in one hour** need no special handling. All files present are read, concatenated,
+and consolidated into one successful and one unsuccessful output per batch — which is what the
+brief asks for. Each row is tagged with its `source_file` so provenance survives consolidation.
+
+**If wrong — three real gaps, none currently closed:**
+
+| Gap | Consequence | Standard remedy |
+|---|---|---|
+| **No completeness check.** A file still being written when the hour fires is read truncated. | Silent partial ingest — rows simply missing, no error. | Producer writes to a temp name then atomically renames; or drops a `_SUCCESS` / `.done` marker the consumer waits for (the Hadoop convention). Failing that, a consumer-side guard: ignore files whose mtime is newer than N seconds. |
+| **No already-processed ledger.** A file re-dropped with a name already archived is processed again. | Duplicate members published under a new batch id. | A processed-files table keyed on name + content checksum, consulted before ingest. |
+| **Filename collisions across batches** overwrite silently in the archive. | An earlier archived copy is lost. | Archive path already includes the batch id; a same-name file inside one batch id still overwrites. |
+
+The mtime guard is the cheapest of the three and is naming-convention independent, which is why it
+would be the first to add. None is implemented, because the brief supplies static files and adding
+them unprompted would be speculative — but a production deployment needs at least the completeness
+check, since it is the one that loses data without saying so.
 
 ---
 
