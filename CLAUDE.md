@@ -7,8 +7,11 @@ so we don't re-derive them each session.
 ## Repo layout
 ```
 README.md                    # The challenge brief (3 sections)
-applications_dataset_1.csv   # 1,999 membership applications (raw)
-applications_dataset_2.csv   # 3,000 membership applications (raw)
+assumptions.md               # REGISTER OF EVERY JUDGMENT CALL — keep current, see Conventions
+applications_dataset_1.csv   # 1,999 membership applications (raw, immutable)
+applications_dataset_2.csv   # 3,000 membership applications (raw, immutable)
+section1_data_pipeline/      # Deliverable 1 — pipeline, Airflow DAG, tests, processed output
+docs/                        # design spec and implementation plan
 CLAUDE.md                    # this file
 ```
 Columns in the raw CSVs: `name,email,date_of_birth,mobile_no`
@@ -197,7 +200,38 @@ The user has decided (2026-07-23) to retire the AI-tooling scaffold before submi
    but cheap and obviously useful. (Assume **yes**.)
 
 ## Conventions
-- Section 1 in Python (stdlib preferred — see environment constraints); deterministic,
-  idempotent, re-runnable per hourly batch.
+
+### Record every assumption in `assumptions.md` — this is not optional
+`assumptions.md` at the repo root is the single register of judgment calls across all four
+deliverables. **Whenever you resolve an ambiguity in the brief, or pick a reading the brief does
+not settle, add an entry there in the same change that implements it.** Never resolve an ambiguity
+silently, and never leave the register trailing the code.
+
+Each entry uses the same five headings, in this order:
+
+| Heading | Contains |
+|---|---|
+| **Ambiguity** | What the brief does *not* settle. State it neutrally. |
+| **Decision** | What the code actually does. |
+| **Evidence** | Why — measured from the data wherever possible, with counts. |
+| **If wrong** | The honest blast radius. Quantify it if it can be quantified. |
+| **Verify** | A command a grader can run to reproduce the evidence. |
+
+Rules for the register:
+- **Quantify the consequence.** "121 of 706 membership IDs would change" beats "IDs might differ".
+- **Distinguish proven from assumed.** If part of a call is derived from the data and part is
+  inference, say which is which — see A3, where the day/month order is proven but format-family
+  homogeneity is assumed.
+- **Every `Verify` command must actually run.** Execute it before committing it. A broken
+  reproduction command is worse than none.
+- **Record rejected alternatives too**, with the reason — e.g. MX/deliverability checking under
+  A1. Showing what was considered and dismissed is most of the value.
+- Assumptions still awaiting the user's decision are marked as such, not quietly adopted.
+
+### Engineering
+- Section 1 in Python with **polars** (see Settled decisions); deterministic, idempotent,
+  re-runnable per hourly batch.
 - Keep raw inputs immutable; write cleaned/derived data to separate output folders.
 - Prefer explicit, well-commented cleaning steps over clever one-liners (readability is graded).
+- Never guess at malformed input. Reject it with a reason so the failure is visible and countable;
+  a silent mis-parse is worse than a rejected row.
