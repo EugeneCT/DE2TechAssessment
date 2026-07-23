@@ -1,0 +1,54 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  section-1-pipeline:
+    name: Section 1 / pipeline pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Build test image
+        run: >
+          docker build
+          --file section1_data_pipeline/Dockerfile.test
+          --tag section1-pipeline-tests
+          .
+
+      - name: Run 149 pipeline tests
+        run: docker run --rm section1-pipeline-tests
+
+  section-3-database-access:
+    name: Section 3 / database-access pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: section3_system_design/design1_database_access
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Build database and run 23 access tests
+        run: >
+          docker compose up
+          --build
+          --abort-on-container-exit
+          --exit-code-from access-tests
+
+      - name: Remove test containers
+        if: always()
+        run: docker compose down

@@ -23,18 +23,22 @@ pipeline was implemented, kept as a record of the reasoning that preceded the co
 Each command below is independent and assumes the repo root as the starting directory.
 
 ```bash
-# Section 1 — pipeline tests
-(cd section1_data_pipeline && pip install -e . && pytest tests/ -q)          # 149 passed
+# Section 1 — containerised pipeline tests
+docker build -f section1_data_pipeline/Dockerfile.test -t section1-tests . && docker run --rm section1-tests  # 149 passed
 
 # Section 2 — database up; healthcheck gates on seeded data, not just pg_isready
 (cd section2_database && docker compose up -d --build)                       # wait for "healthy"
 
-# Section 3, Design 1 — RBAC proof against the running Section 2 container above
-./section3_system_design/design1_database_access/verify_access.sh            # PASS: 23  FAIL: 0
+# Section 3, Design 1 — fresh database + containerised pytest RBAC proof
+(cd section3_system_design/design1_database_access && docker compose up --build --abort-on-container-exit --exit-code-from access-tests)  # 23 passed
 
 # Section 3, Design 2 — Terraform validated offline (no GCP project, never applied)
 (cd section3_system_design/design2_cloud_architecture/terraform && terraform init -backend=false && terraform validate)
 ```
+
+The same pytest checks run automatically through
+[`tests.yml`](.github/workflows/tests.yml) on every push and pull request: 149 Section 1
+pipeline tests and 23 Section 3 database-access tests.
 
 ---
 
