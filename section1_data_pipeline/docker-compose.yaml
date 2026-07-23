@@ -58,7 +58,7 @@ services:
     # newlines instead of folding to spaces -- bash then parsed "--firstname ..." and
     # "|| true" as separate malformed commands and airflow-init crash-looped on exit 2.
     command: >
-      bash -c "mkdir -p /opt/airflow/logs /opt/airflow/data && chown -R ${AIRFLOW_UID:-50000}:0 /opt/airflow/logs /opt/airflow/data && airflow db migrate && airflow users create --username admin --password admin --firstname Admin --lastname User --role Admin --email admin@example.com || true"
+      bash -c "mkdir -p /opt/airflow/logs /opt/airflow/data && chown -R ${AIRFLOW_UID:-50000}:0 /opt/airflow/logs /opt/airflow/data && airflow db migrate && airflow users create --username ${AIRFLOW_ADMIN_USERNAME:-admin} --password ${AIRFLOW_ADMIN_PASSWORD:-admin} --firstname Admin --lastname User --role Admin --email admin@example.com || true"
     restart: on-failure
 
   airflow-webserver:
