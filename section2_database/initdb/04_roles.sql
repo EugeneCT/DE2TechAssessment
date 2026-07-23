@@ -1,0 +1,186 @@
+-- Section 3, Design 1 -- role-based access strategy for the Section 2 sales database.
+--
+-- Design decisions are recorded in /assumptions.md ("Section 3 -- design decisions",
+-- entries S3.1-S3.7). This file implements them; it does not re-argue them. Full
+-- reasoning, the grant matrix, and the proof are in
+-- section3_system_design/design1_database_access/README.md -- read that alongside this
+-- file for "why", not just "what".
+--
+-- Runs after the seed (lexical order 04_ after 01_/02_/03_), as sales_admin -- the
+-- POSTGRES_USER the entrypoint creates and the owner of every object created so far.
+-- That matters below: ALTER DEFAULT PRIVILEGES is per-grantor, and sales_admin is the
+-- role that will create future tables too.
+
+BEGIN;
+
+-- =============================================================================
+-- Group roles (NOLOGIN) hold every grant; login roles inherit by membership
+-- (S3.1). One representative service-account login role per team -- a real
+-- deployment would have several people/services IN ROLE the same group role.
+-- Revoking a person later is `REVOKE logistics_role FROM some_login_role;`, never
+-- an edit to a GRANT statement -- the grant matrix stays the single source of truth.
+-- Passwords are dev-only placeholders, same convention as the Dockerfile's
+-- sales_admin_dev_only -- override for anything beyond a local demo.
+-- =============================================================================
+CREATE ROLE logistics_role NOLOGIN;
+CREATE ROLE analytics_role NOLOGIN;
+CREATE ROLE sales_role NOLOGIN;
+
+CREATE ROLE logistics_svc LOGIN PASSWORD 'logistics_svc_dev_only' IN ROLE logistics_role;
+CREATE ROLE analytics_svc LOGIN PASSWORD 'analytics_svc_dev_only' IN ROLE analytics_role;
+CREATE ROLE sales_svc     LOGIN PASSWORD 'sales_svc_dev_only'     IN ROLE sales_role;
+
+-- =============================================================================
+-- Lock the schema and database down first, before anything is granted back.
+-- Every Postgres database ships PUBLIC with CONNECT on the database and (pre-15)
+-- CREATE + USAGE on the public schema -- privileges nobody on this project ever
+-- decided to hand out. This is the part of a grant strategy that is usually
+-- missing, per S3.5.
+-- =============================================================================
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+REVOKE ALL ON DATABASE sales FROM PUBLIC;
+
+-- Explicit opt-in per team, not a default. USAGE ON SCHEMA is required for the
+-- SELECT/INSERT/UPDATE grants below to be reachable at all -- without it every one
+-- of them is a dead grant ("permission denied for schema public" before Postgres
+-- even checks the table-level privilege).
+GRANT CONNECT ON DATABASE sales TO logistics_role, analytics_role, sales_role;
+GRANT USAGE ON SCHEMA public TO logistics_role, analytics_role, sales_role;
+
+-- None of the three roles gets CREATE on the schema -- ad hoc tables from any of
+-- them would sit outside this whole scheme by construction. Verified in
+-- verify_access.sh: every one of the three service accounts is refused
+-- "CREATE TABLE ... " with "permission denied for schema public".
+
+-- =============================================================================
+-- Analytics' PII-free membership view (S3.3). Created before it is granted on,
+-- and before members. Only exposes the columns "membership status" analysis
+-- needs -- email, mobile_no, date_of_birth are deliberately not selected.
+-- Analytics gets no privilege of any kind on the members base table itself: the
+-- view is the *only* path to membership data, not a convenience alongside it.
+-- =============================================================================
+CREATE VIEW v_member_profile AS
+SELECT
+    member_id,
+    membership_id,
+    first_name,
+    last_name,
+    above_18,
+    status,
+    joined_at
+FROM members;
+
+COMMENT ON VIEW v_member_profile IS
+    'PII-free membership view for Analytics (S3.3, brief: "membership status"). '
+    'Excludes email, mobile_no, date_of_birth on purpose -- status analysis never '
+    'needs an email address.';
+
+-- =============================================================================
+-- Logistics
+-- Brief: "Get the sales details (in particular the weight of the total items
+-- bought); Update the table for completed transactions."
+-- =============================================================================
+
+-- Read access to every sales table (not members -- Logistics has no stated need
+-- for member PII) plus the totals view, which is where "weight of total items
+-- bought" actually lives (v_transaction_totals.total_items_weight_kg).
+GRANT SELECT ON manufacturers, items, transactions, transaction_items TO logistics_role;
+GRANT SELECT ON v_transaction_totals TO logistics_role;
+
+-- Column-level, not table-level (S3.2). "Update the table for completed
+-- transactions" means flipping status to 'completed' and stamping completed_at --
+-- it does not mean being able to rewrite member_id and retroactively reassign an
+-- order to a different member, which a table-level UPDATE would also permit.
+GRANT UPDATE (status, completed_at) ON transactions TO logistics_role;
+-- No INSERT, no DELETE on transactions: Logistics services existing orders, it
+-- does not create or remove them.
+
+-- =============================================================================
+-- Analytics
+-- Brief: "Perform analysis on the sales and membership status; should not be
+-- able to perform updates on any tables."
+-- =============================================================================
+
+-- Same sales-table read access as Logistics -- sales analysis needs the same
+-- data, and none of it is PII.
+GRANT SELECT ON manufacturers, items, transactions, transaction_items TO analytics_role;
+GRANT SELECT ON v_transaction_totals TO analytics_role;
+
+-- Membership status via the PII-free view only (S3.3) -- see the view's
+-- definition and comment above. No GRANT of any kind exists on members itself
+-- for analytics_role; verify_access.sh proves the resulting "permission denied".
+GRANT SELECT ON v_member_profile TO analytics_role;
+
+-- Deliberately no INSERT/UPDATE/DELETE grant anywhere for analytics_role: the
+-- brief's "should not be able to perform updates on any tables" is satisfied by
+-- omission, not by a table-specific REVOKE.
+
+-- =============================================================================
+-- Sales
+-- Brief: "Update database with new items; Remove old items from database."
+-- =============================================================================
+
+GRANT INSERT ON items TO sales_role;
+-- No GRANT on the items_item_id_seq (or any sequence) is needed for this INSERT:
+-- item_id is GENERATED ALWAYS AS IDENTITY, and Postgres generates identity values
+-- internally without checking sequence privileges on the inserting role -- unlike
+-- a hand-rolled serial + nextval(), which would need explicit sequence USAGE.
+-- Verified directly: an INSERT as a role holding only table-level INSERT
+-- succeeded with no sequence grant at all. Matches the "sequences: only grant
+-- USAGE where a role actually inserts" instruction -- here that grant is a no-op
+-- Postgres doesn't require, so it is correctly absent rather than added as a
+-- superstition.
+
+-- UPDATE (is_active, discontinued_at) is the "remove old items" mechanism
+-- (S3.4). A hard DELETE is deliberately not granted: items.item_id is
+-- REFERENCES ... ON DELETE RESTRICT from transaction_items (01_schema.sql), and
+-- the seed retires 10 items that all still carry historical line items -- DELETE
+-- would fail with a foreign-key violation for every item Sales actually needs to
+-- retire. Soft delete is the only mechanism that works, so it is the only one
+-- granted.
+GRANT UPDATE (is_active, discontinued_at) ON items TO sales_role;
+
+-- Column-level SELECT, granted for a non-obvious reason: Postgres requires
+-- SELECT privilege on any column *read* by an UPDATE's WHERE clause, separately
+-- from UPDATE privilege on the columns being *written*. Verified directly: with
+-- only the INSERT and column UPDATE grants above, `UPDATE items SET is_active =
+-- false WHERE sku = '...'` failed with "permission denied for table items" until
+-- this grant was added. The column list is kept to what locating and retiring an
+-- item needs -- item_id/sku/item_name to find the row, is_active/discontinued_at
+-- to check its current state -- deliberately excluding cost, weight_kg and
+-- manufacturer_id, which Sales' "remove old items" duty never needs to read.
+GRANT SELECT (item_id, sku, item_name, is_active, discontinued_at)
+    ON items TO sales_role;
+
+-- No privilege of any kind on manufacturers, transactions or transaction_items:
+-- Sales' stated needs are entirely scoped to the catalogue (items).
+
+-- =============================================================================
+-- Default privileges for future tables (S3.5) -- the part usually missed. A
+-- table created in this schema after this script runs would otherwise sit
+-- outside the scheme entirely, visible only to whoever created it, until someone
+-- remembers to GRANT on it by hand. This makes the two broad-read teams'
+-- visibility hold automatically for anything created later by sales_admin (the
+-- owner role), the same way it already holds for everything created by
+-- 01_schema.sql today.
+--
+-- Scoped to logistics_role/analytics_role only, matching their existing
+-- broad-read grants above -- sales_role's access is deliberately narrow (one
+-- table, specific columns) and does not extend to tables that don't exist yet.
+-- Demonstrated in verify_access.sh: a table created by sales_admin after this
+-- script has run is readable by logistics_svc and analytics_svc with no
+-- additional GRANT, and still denied to sales_svc.
+-- =============================================================================
+ALTER DEFAULT PRIVILEGES FOR ROLE sales_admin IN SCHEMA public
+    GRANT SELECT ON TABLES TO logistics_role, analytics_role;
+
+-- =============================================================================
+-- Row-level security: considered, not used (S3.6). No requirement in the brief
+-- partitions rows by team -- all three teams need to see all rows (or all rows
+-- of the tables they can see at all) and differ only in which columns and verbs
+-- they get, which GRANT/REVOKE already expresses completely. Adding RLS policies
+-- here would be policy surface enforcing nothing; recorded so the absence reads
+-- as a decision, not an oversight.
+-- =============================================================================
+
+COMMIT;

@@ -22,6 +22,11 @@ COPY initdb/02_seed_members.sql /docker-entrypoint-initdb.d/02_seed_members.sql
 # no sales data exists anywhere in the brief's inputs.
 COPY initdb/03_seed_sales.sql /docker-entrypoint-initdb.d/03_seed_sales.sql
 
+# Section 3, Design 1 -- role-based access strategy (assumptions.md S3.1-S3.7). Runs
+# last, after schema and seed data both exist, so the roles' grants have real tables
+# and rows to point at. See section3_system_design/design1_database_access/README.md.
+COPY initdb/04_roles.sql /docker-entrypoint-initdb.d/04_roles.sql
+
 # Development-only defaults so `docker build` + `docker run -p 5432:5432 <image>`
 # stands up a working database with no extra flags, matching Section 1's
 # docker-compose.yaml (postgres/postgres user "airflow"/"airflow") in spirit. Override
