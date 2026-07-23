@@ -1,0 +1,427 @@
+# Section 2: Sales Database
+
+A PostgreSQL database for the e-commerce company's sales transactions, stood up from a
+Dockerfile with the DDL baked in, seeded deterministically, and queried for the two analyst
+questions the brief asks for.
+
+## 1. Overview
+
+Section 1's pipeline sorts membership applications into successful and unsuccessful. The
+brief's own words for Section 2: "Successful applications should be sent to a location for
+storage and reference." This database is that location — the `members` table is loaded
+directly from Section 1's real output (706 successful applicants, `section1_data_pipeline/data/successful/successful_20260723T1000.csv`,
+copied into `seed/members.csv`), not a fabrication.
+
+The rest of the schema — manufacturers, items, transactions, transaction line items — models
+the sales side the brief describes: items have a name, manufacturer, cost, and weight;
+transactions belong to a member and contain items with a total price and total weight. None
+of that sales data exists anywhere in the brief's inputs, so it is generated deterministically
+(Section 7). The database is designed to answer the two required analyst queries (Section 6)
+and, per the brief's instruction to "design your database to account for a wide range of
+business use cases," a broader set of queries than just those two (Section 4).
+
+## 2. Quick start
+
+Every command below was run against this exact repository state before being written down.
+
+### Build and run (the Dockerfile — what the brief asks for)
+
+```bash
+cd section2_database
+docker build -t section2-sales-db .
+docker run -d --name sales-db -p 5432:5432 section2-sales-db
+```
+
+`docker build` copies the DDL (`initdb/01_schema.sql`), the members seed
+(`seed/members.csv`, `initdb/02_seed_members.sql`), and the sales seed
+(`initdb/03_seed_sales.sql`) into the image. The official Postgres entrypoint runs those
+`/docker-entrypoint-initdb.d/*.sql` files, in that lexical order, the first time the container
+starts against an empty data directory — so `docker run` is what actually creates the schema
+and loads the data, not `docker build`.
+
+**Readiness takes about 6 seconds, and `pg_isready` reports ready too early to trust.**
+Measured directly: `pg_isready` (and the `docker-compose.yml` healthcheck built on it)
+succeeds against Postgres's *transient, init-only* server — the one that runs the seed
+scripts — several seconds before that server hands off to the final one. A client that
+connects at the first "ready" signal can get `FATAL: the database system is shutting down`,
+or connect successfully but see partially-seeded tables (this was reproduced directly: a query
+run right after `docker compose` reported the container `healthy` returned `0` rows from
+`transaction_items`). The signal that is actually reliable is the **second**
+`database system is ready to accept connections` line in the container logs — the entrypoint
+prints it once for the temporary init server and once for the final one:
+
+```bash
+until [ "$(docker logs sales-db 2>&1 | grep -c 'database system is ready to accept connections')" -ge 2 ]; do
+  sleep 0.5
+done
+```
+
+Measured wall-clock time from `docker run` to that second log line: **~6-7 seconds** on this
+machine, confirmed by direct timing (`docker logs`-based measurement, not `pg_isready`) both
+on a cached build and a `docker build --no-cache` build. This is a real observation about the
+existing `docker-compose.yml` healthcheck's reliability, surfaced here because it affects how
+a reviewer should read "ready"; the compose file itself was left unmodified, since this task
+is documentation-only.
+
+### Connect and run the two required queries
+
+No `psql` client is required on the host — the container has one:
+
+```bash
+docker exec -it -e PGPASSWORD=sales_admin_dev_only sales-db psql -U sales_admin -d sales
+```
+
+Run the two required queries from the host, piping the file into the same client:
+
+```bash
+docker exec -i -e PGPASSWORD=sales_admin_dev_only sales-db psql -U sales_admin -d sales \
+  < queries/01_top_10_members_by_spending.sql
+docker exec -i -e PGPASSWORD=sales_admin_dev_only sales-db psql -U sales_admin -d sales \
+  < queries/02_top_3_most_frequently_bought_items.sql
+```
+
+Both were run this way during this task; output matches Section 6 and `queries/RESULTS.md`
+exactly.
+
+### Compose (convenience alternative, not the primary artifact)
+
+```bash
+docker compose up -d
+```
+
+`docker-compose.yml` wraps the same Dockerfile with a named volume and a healthcheck for
+local iteration — it is not a substitute for the Dockerfile the brief asks for, which stands
+up the same database on its own with `docker build` + `docker run` and no compose dependency.
+Per the finding above, do not treat `docker compose ps` reporting `healthy` as proof the seed
+has finished; use the log-line check.
+
+### Teardown
+
+```bash
+docker rm -f sales-db          # if started with docker run
+docker compose down -v         # if started with docker compose (drops the named volume too)
+```
+
+## 3. Schema
+
+See [`docs/er-diagram.md`](docs/er-diagram.md) for the entity-relationship diagram (a
+Mermaid `erDiagram`, renders natively on GitHub) and the reasoning behind three structural
+choices. Full DDL: [`initdb/01_schema.sql`](initdb/01_schema.sql).
+
+| Table | Holds | Load-bearing detail |
+|---|---|---|
+| `manufacturers` | One row per manufacturer | `manufacturer_name` is `UNIQUE`; nothing else references a manufacturer by name |
+| `members` | The 706 successful Section 1 applicants | Surrogate `member_id` primary key; `membership_id` is a non-unique, indexed business attribute (Section 4) |
+| `items` | The sales catalogue | `sku` is the unique natural key; `cost`/`weight_kg` are the current, mutable catalogue values; `is_active` soft-deletes a retired item |
+| `transactions` | One row per order (header only, no lines) | `status` is `TEXT` + `CHECK`, gated with `completed_at` by a same-row constraint (`(status = 'completed') = (completed_at IS NOT NULL)`) |
+| `transaction_items` | Line items — one row per (transaction, item) | `unit_price`/`unit_weight_kg` are snapshotted at sale time; `line_price`/`line_weight_kg` are `GENERATED ALWAYS ... STORED` from `quantity * unit_*` |
+| `v_transaction_totals` (view, not a table) | Per-transaction `total_items_price` / `total_items_weight_kg`, computed live | `LEFT JOIN` + `COALESCE(..., 0)`, so a transaction with zero line items still appears, with zero totals, instead of vanishing from the view |
+
+## 4. Design decisions
+
+**Surrogate `member_id`, because `membership_id` collides.** The brief's ID format is
+`<last_name>_<sha256(YYYYMMDD)[:5]>`, and two applicants sharing a surname and a birthday mint
+the identical ID. This isn't hypothetical here: Section 1's real output has Kenneth Williamson
+and Bethany Williamson both minting `Williamson_2b72a` — confirmed again directly against the
+running database (`SELECT count(*), count(DISTINCT membership_id) FROM members` →
+**706 / 705**). A column that isn't unique can't be a primary key, so `members` uses a
+`BIGINT GENERATED ALWAYS AS IDENTITY` surrogate (`member_id`) as the primary key and keeps
+`membership_id` as an indexed (`idx_members_membership_id`), non-unique business attribute.
+
+**`sku` as the catalogue natural key.** The brief lists item name, manufacturer, cost, and
+weight — no SKU. The alternative to introducing one was making `(item_name, manufacturer_id)`
+unique, which would reject a legitimate second row for the same product in a different pack
+size or colour from the same manufacturer. Worse, it directly threatens the required top-3
+query: if a real catalogue's variants were forced to share one row (or split under a
+name-mangling workaround), `SUM(quantity)` would either merge distinct products or
+under-count a product's variants. `sku` gives each variant its own row and its own identity,
+so nothing is invented to make the query pass — the query passes because the model is right.
+
+**Price and weight snapshotted on line items.** `items.cost` and `items.weight_kg` are
+catalogue values and can change. If "top 10 members by spending" priced historical orders at
+today's `items.cost` instead of the price paid at the time, every past order would silently
+reprice whenever the catalogue changed, and yesterday's leaderboard would not match today's
+rerun over the same completed transactions. `transaction_items.unit_price`/`unit_weight_kg`
+are copied from `items` once, at insert time, and never updated afterward. Proven directly
+against the running database, inside a rolled-back transaction:
+
+```sql
+BEGIN;
+SELECT sum(total_items_price) FROM v_transaction_totals WHERE status = 'completed';
+-- 96915559.47
+UPDATE items SET cost = cost * 2;
+SELECT sum(total_items_price) FROM v_transaction_totals WHERE status = 'completed';
+-- 96915559.47  (unchanged)
+ROLLBACK;
+```
+
+Doubling every item's cost left the completed-transaction total exactly unchanged, because
+the totals are built from the snapshot on `transaction_items`, never from `items.cost`.
+
+**Totals as a view, not columns.** `v_transaction_totals` computes `total_items_price` and
+`total_items_weight_kg` from `transaction_items` on every read. A stored total on
+`transactions` would be a second copy of a fact `transaction_items` already holds, and any
+path that updated one without the other (a missed trigger, a manual `UPDATE`, a bug) would let
+a transaction's header disagree with its own line items. Computing it live means there is
+nothing to keep in sync, at the cost of a `SUM()`/`GROUP BY` per query — a reasonable trade at
+this data volume, and the first thing to index further if it ever isn't.
+
+**`status` as `TEXT` + `CHECK`, not a Postgres `ENUM`.** Both `members.status` and
+`transactions.status` use `TEXT NOT NULL CHECK (... IN (...))`. Widening the allowed set later
+— for example, admitting a `'rejected'` member status if Section 2 ever also loads Section 1's
+unsuccessful rows — is one `ALTER TABLE ... DROP CONSTRAINT` / `ADD CONSTRAINT` statement. A
+Postgres `ENUM` type is a schema object of its own that every column using it depends on;
+widening it (`ALTER TYPE ... ADD VALUE`) has historically had transactional restrictions and
+touches a type shared across tables, not just the one column that changed. The hedge costs
+nothing today and removes a migration headache later.
+
+**Items soft-deleted, `ON DELETE RESTRICT` on the item FK.** Section 3 asks that the Sales
+team be able to "remove old items." A hard `DELETE` would either cascade and silently erase
+every historical line item that ever referenced the item, or (with `RESTRICT`, which is what
+this schema uses) simply fail the moment any history exists — proven directly:
+
+```
+DELETE FROM items WHERE item_id = 50;   -- item_id 50 is retired (is_active = FALSE) and has history
+ERROR:  update or delete on table "items" violates foreign key constraint
+        "transaction_items_item_id_fkey" on table "transaction_items"
+DETAIL:  Key (item_id)=(50) is still referenced from table "transaction_items".
+```
+
+`is_active` is what actually implements "remove": Sales sets it `FALSE` (with
+`discontinued_at` recording when) and the item stops appearing in listings of sellable
+items, without deleting anything a past order still points to. The `CHECK (is_active OR
+discontinued_at IS NOT NULL)` constraint keeps the two columns from disagreeing about whether
+an item is retired.
+
+**What was deliberately left out.** No payment table, no shipment table, no item categories,
+no price-history table, no audit table. Neither "payment" nor "shipping" appears anywhere in
+the brief — the only near-matches are inside the words "member*ship*" and
+"relation*ship*." A payment table would record a tender method and amount that nothing in the
+brief asks for (spending is `SUM(line_price)`, and excluding cancelled/refunded orders is
+already `transactions.status`); a shipment table would have to invent every column from
+scratch, since Section 1 supplies no address for a member. Item categories, a price-history
+table, and an audit table are all plausible in a larger system but are not required by
+anything in the brief or Section 3, and adding them here would be schema for its own sake
+rather than schema for a requirement. This is recorded explicitly, rather than left implicit,
+because a five-table schema can otherwise read as under-scoped instead of as a scoping
+decision.
+
+## 5. Indexes
+
+Beyond the indexes Postgres creates automatically for `PRIMARY KEY` and `UNIQUE` constraints
+(9 of the 14 shown by `\di+`), five are added explicitly, because Postgres does **not**
+auto-index a plain foreign-key column:
+
+| Index | On | Serves |
+|---|---|---|
+| `idx_members_membership_id` | `members (membership_id)` | Non-unique lookups by the business key, without pretending it's unique |
+| `idx_transactions_member_id` | `transactions (member_id)` | Per-member transaction history; also the FK-RESTRICT dependent-row check when a `members` row is deleted |
+| `idx_transactions_status_transacted_at` | `transactions (status, transacted_at DESC)` | Status-filtered, recency-ordered scans — e.g. Logistics' pending-transactions worklist |
+| `idx_transaction_items_item_id` | `transaction_items (item_id) INCLUDE (quantity)` | See below — kept for a measured latency effect, not for an index-only scan |
+| `idx_items_manufacturer_id` | `items (manufacturer_id)` | Per-manufacturer item listings; FK-RESTRICT dependent-row check on `manufacturers` deletes |
+
+Honestly separating what actually helps at this data volume from what is provisioned for
+scale: at 706 members and 60,000 transactions, most of these indexes shave milliseconds off
+queries that already run in tens of milliseconds. They earn their keep at higher volume more
+than they do today — kept because the write cost of an extra B-tree on a table this size is
+negligible and the queries they serve (member history lookups, status worklists,
+per-manufacturer listings) are exactly the "wide range of business use cases" the brief asks
+the schema to anticipate, not just the two queries in Section 6.
+
+Two indexes were measured with `EXPLAIN (ANALYZE, BUFFERS)` against the seeded data, and the
+outcome for each was decided by that measurement rather than by intuition — full detail in
+[`queries/RESULTS.md`](queries/RESULTS.md):
+
+- **A provisional covering index, `idx_transaction_items_txn_covering`, was dropped.** It was
+  added on the theory that it would make query 1 (top 10 members by spending) an index-only
+  scan. Measured: the planner never chose it. At 41,970 of 60,000 (`'completed'`) transactions
+  and 180,504 line items, the query touches most of `transaction_items` regardless, so a
+  Parallel Seq Scan beats any index path — the planner's plan, buffer count, and execution
+  time were identical with and without the index. An index the planner never selects only
+  costs write throughput and storage on every insert, so it was removed rather than kept as a
+  hedge.
+- **`idx_transaction_items_item_id` is kept, but not for the reason its comment originally
+  claimed.** It does not give query 2 (top 3 most frequently bought items) an index-only scan
+  — that query also computes `COUNT(DISTINCT transaction_id)`, and `transaction_id` is not a
+  column in this index, so every probe still visits the heap. What it measurably does instead:
+  it hands the planner `item_id`-ordered rows, so the sort the query needs
+  (`item_id, transaction_id`) runs as a cheap Incremental Sort per item group. Drop the index
+  and the same sort becomes one external merge sort over all 180,504 rows that exceeds
+  `work_mem` (4 MB) and spills **~11 MB to disk** — visible directly as `temp read=1,389
+  written=1,393` buffers in the `EXPLAIN` output — and execution time rises **~40-55%** (from
+  ~127-139ms to ~199-212ms across repeated runs). Buffer *counts* alone look worse with the
+  index (a Nested Loop revisits cached pages once per item), but those are shared-buffer cache
+  hits, not disk reads; wall-clock time is the signal that matters, and it favours keeping the
+  index.
+
+## 6. The two required queries
+
+Full `EXPLAIN (ANALYZE, BUFFERS)` output, both plans in full, and the verification/reconciliation
+checks are in [`queries/RESULTS.md`](queries/RESULTS.md). Both queries below were re-run
+against a freshly built container during this task; output matched `RESULTS.md` exactly.
+
+### Query 1 — top 10 members by spending
+
+[`queries/01_top_10_members_by_spending.sql`](queries/01_top_10_members_by_spending.sql)
+
+```sql
+SELECT
+    m.member_id,
+    m.membership_id,
+    m.first_name,
+    m.last_name,
+    SUM(ti.line_price) AS total_spent
+FROM members m
+JOIN transactions t
+    ON t.member_id = m.member_id
+JOIN transaction_items ti
+    ON ti.transaction_id = t.transaction_id
+WHERE t.status = 'completed'
+GROUP BY m.member_id, m.membership_id, m.first_name, m.last_name
+ORDER BY total_spent DESC
+LIMIT 10;
+```
+
+```
+ member_id | membership_id | first_name | last_name | total_spent
+-----------+---------------+------------+-----------+-------------
+       510 | Delgado_f68ba | Nichole    | Delgado   |   218176.16
+       577 | Peck_723a2    | Jacqueline | Peck      |   206424.75
+       350 | Valdez_ddc44  | Crystal    | Valdez    |   205331.58
+       502 | Davis_dbcb2   | Erin       | Davis     |   191913.31
+        92 | Moore_6e3b7   | Jessica    | Moore     |   191271.34
+        17 | Hall_b302a    | Arthur     | Hall      |   190850.86
+       518 | Fuller_9068b  | Lori       | Fuller    |   187958.91
+        63 | Lynch_49515   | Joshua     | Lynch     |   187499.70
+       327 | Ruiz_e89df    | Teresa     | Ruiz      |   186625.26
+       704 | Wagner_83f4e  | Kristin    | Wagner    |   184132.68
+(10 rows)
+```
+
+"Spending" is read as completed orders only (`status = 'completed'`) — a pending order isn't
+money spent yet, and a cancelled or refunded one never became money spent.
+
+**The plan sequential-scans `transaction_items` and `transactions`, and that is the correct
+plan, not a compromise.** The `completed` filter still keeps 70% of transactions (41,970 of
+60,000), and there is no selective predicate on `transaction_items` itself — the query joins
+against essentially all of it either way. A Parallel Seq Scan reading the table once, in
+physical order, beats any index-driven random-access alternative when that much of the table
+is going to be touched regardless. This was verified, not assumed: a provisional covering
+index was built and measured (Section 5), and the planner never chose it even when it existed.
+No `enable_seqscan = off` or similar planner override was used anywhere to force a particular
+plan shape or make this one look more deliberate than it is — the plan shown is what Postgres's
+cost-based planner picked on its own against real statistics (`ANALYZE` was run before every
+measurement in `RESULTS.md`).
+
+### Query 2 — top 3 most frequently bought items
+
+[`queries/02_top_3_most_frequently_bought_items.sql`](queries/02_top_3_most_frequently_bought_items.sql)
+
+```sql
+SELECT
+    i.item_id,
+    i.sku,
+    i.item_name,
+    SUM(ti.quantity)                       AS units_sold,
+    COUNT(DISTINCT ti.transaction_id)      AS order_count
+FROM transaction_items ti
+JOIN items i
+    ON i.item_id = ti.item_id
+GROUP BY i.item_id, i.sku, i.item_name
+ORDER BY units_sold DESC
+LIMIT 3;
+```
+
+```
+ item_id |    sku    |       item_name        | units_sold | order_count
+---------+-----------+------------------------+------------+-------------
+     110 | SKU-00110 | Drift Running Shoe 210 |       2951 |         955
+     148 | SKU-00148 | Ember Wrench Set 248   |       2930 |         957
+     186 | SKU-00186 | Halo Drill 286         |       2926 |         965
+(3 rows)
+```
+
+"Frequently bought" is ambiguous between total units sold and how many distinct orders
+included the item — a single 50-unit order and 50 separate 1-unit orders move the same volume
+but are different buying patterns. Both are reported; `units_sold` (`SUM(quantity)`) is the
+ranking column, `order_count` is shown alongside rather than picking one silently and hiding
+the other. The three ranks differ under the two measures here too (item 186 has the fewest
+units of the three but the most distinct orders), which is exactly the ambiguity made visible
+instead of hidden.
+
+The plan is a Nested Loop over `items` (200 rows, via `items_pkey`) probing
+`idx_transaction_items_item_id` per item, feeding an Incremental Sort and a
+`GroupAggregate` — see Section 5 for why that index is kept and what it actually buys.
+
+## 7. Seed data
+
+There is no sales data anywhere in the brief's inputs — without generating some, both required
+queries would ship untested and return zero rows. `initdb/03_seed_sales.sql` manufactures a
+synthetic catalogue and transaction history; `initdb/02_seed_members.sql` loads Section 1's
+real output unmodified.
+
+- **`members` is real, not generated.** `seed/members.csv` is a verbatim copy of
+  `section1_data_pipeline/data/successful/successful_20260723T1000.csv` — Section 1's actual
+  output for that batch, 706 rows.
+- **Everything else is synthetic and deterministic.** `SELECT setseed(0.42)` fixes the
+  session's `random()` stream as the first statement in the seed file, so every `random()` call
+  afterward is reproducible. Every draw is computed from `generate_series()` in a single serial
+  scan rather than by re-scanning a real table (whose physical row order isn't guaranteed to
+  match insertion order), and parallel workers are disabled for the seeding session (each
+  parallel worker gets its own independent `random()` stream, which would silently break
+  determinism). Timestamps are anchored to a fixed constant
+  (`TIMESTAMPTZ '2026-07-23 12:00:00+00'`), never `now()`.
+- **Determinism was checked independently during this task**, not just asserted: two
+  independent `docker build --no-cache` runs were built and seeded in this session, and a
+  content checksum over every `transaction_items` row joined to its parent transaction
+  (`member_id, transaction_id, item_id, quantity, unit_price, unit_weight_kg`) came back
+  identical across both — `ebe4ce8857ffc0ed4a2d8a2cbc3966ea`. `RESULTS.md` documents the same
+  determinism check via row counts and full query output.
+- **Row counts** (verified against the running container during this task): 40 manufacturers,
+  200 items, 706 members, 60,000 transactions, 180,504 transaction line items. Transaction
+  status mix: 70% completed / 15% pending / 10% cancelled / 5% refunded (41,970 completed of
+  60,000 in the actual generated data). The 10 best-selling items (by line-item count) are
+  retired (`is_active = FALSE`) after seeding specifically so at least one soft-deleted item
+  has real transaction history behind it — see Section 4's `ON DELETE RESTRICT` proof, which
+  uses exactly this kind of row.
+
+## 8. Verification
+
+Every check below was re-run against a running instance of this database during this task,
+not copied forward from an earlier session.
+
+**Membership count and collision.**
+
+```sql
+SELECT count(*), count(DISTINCT membership_id) FROM members;
+--  706 |     705
+```
+
+706 members, 705 distinct `membership_id` values — the `Williamson_2b72a` collision
+(Section 4) confirmed directly against the loaded data.
+
+**Price-snapshot proof.** Shown in full in Section 4: doubling every item's `cost` inside a
+rolled-back transaction leaves `SUM(total_items_price)` over completed transactions unchanged
+at `96915559.47`, before and after.
+
+**FK `RESTRICT` proof.** Shown in full in Section 4: `DELETE FROM items WHERE item_id = 50`
+(a retired item with transaction history) is rejected by the database with a foreign-key
+violation, not silently allowed or cascaded.
+
+**Determinism checksum.** Reproducible by anyone with Docker:
+
+```bash
+docker build --no-cache -t section2-sales-db .
+docker run -d --name sales-db-verify -p 5432:5432 section2-sales-db
+# wait for the second "database system is ready to accept connections" log line (Section 2)
+docker exec -e PGPASSWORD=sales_admin_dev_only sales-db-verify psql -U sales_admin -d sales -tAc "
+SELECT md5(string_agg(t::text, '' ORDER BY member_id))
+FROM (
+    SELECT member_id, transaction_id, item_id, quantity, unit_price, unit_weight_kg
+    FROM transaction_items ti JOIN transactions t2 USING (transaction_id)
+) t
+"
+```
+
+Expected output: `ebe4ce8857ffc0ed4a2d8a2cbc3966ea` — this was obtained from two separate
+`--no-cache` builds during this task and matched both times.
