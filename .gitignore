@@ -1,3 +1,7 @@
 
 # Session scratch: brainstorm screens and subagent reports. Never part of the submission.
 .superpowers/
+
+# Session context for the AI assistant. Retired from the submission on 2026-07-23;
+# kept on disk only. Must never be committed again.
+CLAUDE.md
