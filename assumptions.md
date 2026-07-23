@@ -467,10 +467,13 @@ consumer-side timer.
 
 ---
 
-## Section 2 — proposed, not yet built
+## Section 2 — as built
 
-These follow from Section 1's findings and Section 3's requirements. **Not yet implemented**, but
-the decisions below are settled unless noted.
+**Delivered and verified.** Every figure below was checked against a running container, not copied
+from a design note. Row counts: manufacturers 40 · items 200 · members 706 · transactions 60,000 ·
+transaction_items 180,504.
+
+These follow from Section 1's findings and Section 3's requirements.
 
 | # | Assumption | Forced by / decided |
 |---|---|---|
@@ -487,6 +490,33 @@ the decisions below are settled unless noted.
 | S2.11 | Only the **706 successful** applicants load; the 4,293 rejects stay as Section 1 files | **Decided.** The brief sends only successful applications to storage. Hedge: `status` is `TEXT` + `CHECK`, not a Postgres `ENUM`, so admitting `'rejected'` and loading all 4,999 later is a one-statement migration |
 | S2.12 | "Spending" counts `status = 'completed'` transactions only | **Decided.** A pending or cancelled order is not money spent; without the filter the leaderboard changes whenever anyone cancels. The unfiltered variant ships as a commented line |
 | S2.13 | **Items carry an explicit `sku`**, unique, as the catalogue natural key | **Decided.** The brief supplies no SKU, so the alternative was to make `(item_name, manufacturer_id)` unique — which blocks legitimate pack-size or colour variants. An SKU is what real catalogues use: variants get their own row, and duplicate rows can no longer silently split the required top-3 query. SKUs are generated with the seed data |
+
+### Assumptions that only arose once it was built
+
+| # | Assumption | Detail and why |
+|---|---|---|
+| S2.14 | **`items.cost` is the customer-facing unit price, not cost of goods sold** | The word is genuinely ambiguous. Read as COGS, transactions would carry no selling price at all and "total items price" — which the brief names as a transaction attribute — would be unanswerable. The brief pairs item "Cost" with transaction "Total items price", and supplies no second price, so this is the only reading that closes |
+| S2.15 | **All sales data is synthetic and deterministic** | The brief supplies none. Seeded via `setseed(0.42)` so every build produces byte-identical data — verified by identical MD5 across two `--no-cache` builds. Only the 706 members are real Section 1 output |
+| S2.16 | **SKUs are generated** | The brief supplies no SKU, but S2.13 makes it the catalogue natural key. They are synthetic, and real catalogue SKUs would come from the merchandising system |
+| S2.17 | **`joined_at` is the Section 1 batch timestamp (2026-07-23 10:00 UTC) for all 706 members** | Derived from the batch id of the output file they were loaded from, so nothing is fabricated. All 706 share one value because they arrived in one batch — a real feed would spread over time |
+| S2.18 | **All 706 members are `status = 'active'`** | Verified: one distinct status. Section 1 carries no lifecycle information, so there is nothing to derive inactive or suspended from. The column exists because Design 1 requires "membership status" to be analysable (S2.10); the *values* are necessarily uniform until a real lifecycle feed exists |
+| S2.19 | **The transaction status mix and date range are invented** | 41,970 completed · 8,928 pending · 6,033 cancelled · 3,069 refunded, spread over 2024-07-23 to 2026-07-23. Chosen to be plausible and to exercise every branch — notably a non-trivial non-completed population, so the "completed only" filter in query 1 (S2.12) is actually doing visible work rather than being a no-op |
+| S2.20 | **10 items are retired, and all 10 still carry historical line items** | Deliberate: it is what makes `ON DELETE RESTRICT` demonstrable rather than theoretical. Deleting any of them raises a foreign-key error, which is the behaviour that forces Section 3's Sales team to soft-delete |
+| S2.21 | **Item prices span 8.01–497.81 and weights 0.170–24.841 kg** | Arbitrary but plausible ranges. Weights matter because Logistics' stated need is total weight, so a realistic spread makes that query meaningful |
+
+### Index decisions settled by measurement, not argument
+
+| Index | Decision | Evidence |
+|---|---|---|
+| `idx_transaction_items_txn_covering` on `(transaction_id) INCLUDE (line_price)` | **Dropped** | Added on the theory it would make query 1 index-only. The planner never chose it: identical plan, identical 2,967 buffers, identical timing with and without. An index that costs write throughput and storage while never being selected is a defect, not a hedge |
+| `idx_transaction_items_item_id` on `(item_id) INCLUDE (quantity)` | **Kept — for a different reason than intended** | It does *not* produce an index-only scan, because reporting both measures (S2.8) needs `transaction_id`, which the index does not carry. It earns its place anyway: without it the sort spills ~11 MB to disk at `work_mem=4MB` and runtime rises 40–55%. The DDL comment was corrected to say the true reason |
+| Query 1's plan | **Sequential scan, deliberately left alone** | It is an unbounded aggregate over 180,504 line items with no predicate to narrow — every row is needed, so there is nothing for an index to skip. `enable_seqscan = off` was not used anywhere; manufacturing a prettier plan that runs slower would be worse than showing the real one |
+
+### Operational assumption
+
+| # | Assumption | Detail |
+|---|---|---|
+| S2.22 | **The container is only ready once seeded data is queryable** | `pg_isready` alone is not a sufficient readiness signal: the official image runs `docker-entrypoint-initdb.d` against a *temporary* server that answers `pg_isready` while the seed is still loading. A client trusting it reads an empty `transaction_items`, or hits "the database system is shutting down" when the temporary server stops. The healthcheck therefore queries seeded data. Verified: querying with zero delay after `healthy` returns 706 members, 200 items, 180,504 line items |
 
 **No payment or shipment tables.** Neither word appears anywhere in the brief — every apparent
 match is inside "member*ship*" or "relation*ship*". Payment would add a tender record nothing asks
