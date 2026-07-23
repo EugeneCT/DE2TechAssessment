@@ -21,8 +21,15 @@
 - Per-rule failure baseline: `mobile_not_8_digits` 3,758 · `not_above_18` 1,063 · `email_domain_not_allowed` 1,476 · `missing_name` 0 · `dob_unparseable` 0 · `email_invalid_format` 0
 - **Commit granularity is a hard requirement.** Every commit must leave the test suite green and
   be revertible on its own. Never commit a failing test without its implementation. Where a task
-  appends to an existing module twice, commit after each append rather than staging one file's
-  changes into two commits.
+  appends to an existing module twice, write-test-commit the first pass fully before starting the
+  second, so each commit is a plain `git add <paths>` of a green tree.
+- **No interactive git.** `git add -p`, `git add -i` and `git rebase -i` do not work in this
+  environment. Split commits by ordering the work, never by interactive staging.
+- **Test counts in "Expected:" lines are indicative, not binding.** The binding expectation is
+  **zero failures** plus every newly named test present and passing. If a total differs from the
+  plan's figure but nothing fails, that is fine — report the real number and continue. Do not
+  invent tests or delete them to hit a number. The one figure that IS binding is the end-to-end
+  baseline: 4,999 rows in → 706 successful + 4,293 unsuccessful.
 
 ## Commit Map
 
@@ -689,25 +696,21 @@ the source data: all 4,999 names reduce to exactly two tokens after stripping."
 
 **Background:** 304 mobile numbers contain a space (`6655 1251`). Stripping non-digits before the 8-digit test is what takes the passing count from 937 to 1,241.
 
+**Commit boundary:** this task produces **two** commits. Complete Steps 1–5 (mobile) entirely,
+including the commit, before starting Step 6. Do not write the Step 6 tests early — the tree must
+be green at commit 5.
+
+#### Pass A — mobile normalisation (commit 5)
+
 - [ ] **Step 1: Write the failing test (append to `tests/test_transform.py`)**
 
 ```python
-from membership_pipeline.transform import (
-    above_18_expr,
-    add_derived_columns,
-    formatted_dob_expr,
-    normalised_mobile_expr,
-)
+from membership_pipeline.transform import normalised_mobile_expr
 
 
 def mobile_one(raw: str) -> str:
     df = pl.DataFrame({"mobile_no": [raw]}, schema={"mobile_no": pl.String})
     return df.select(normalised_mobile_expr().alias("m")).item()
-
-
-def above_18_one(raw: str) -> bool:
-    df = pl.DataFrame({"date_of_birth": [raw]}, schema={"date_of_birth": pl.String})
-    return df.select(above_18_expr().alias("a")).item()
 
 
 def test_spaces_are_stripped_from_mobile():
@@ -725,6 +728,61 @@ def test_mobile_leading_zeros_are_preserved():
 
 def test_assorted_punctuation_is_stripped_from_mobile():
     assert mobile_one("+65 6655-1251") == "6566551251"
+```
+
+- [ ] **Step 2: Run the test to verify it fails**
+
+```bash
+./.venv/bin/pytest tests/test_transform.py -v
+```
+
+Expected: `ImportError: cannot import name 'normalised_mobile_expr'`
+
+- [ ] **Step 3: Append `normalised_mobile_expr` to `transform.py`**
+
+```python
+def normalised_mobile_expr() -> pl.Expr:
+    """Digits only. 304 source values contain a space, which would otherwise
+    fail the 8-digit check despite being valid 8-digit numbers."""
+    return pl.col("mobile_no").str.replace_all(r"\D", "")
+```
+
+- [ ] **Step 4: Run the test to verify it passes**
+
+```bash
+./.venv/bin/pytest tests/ -q
+```
+
+Expected: zero failures, including the four new mobile tests.
+
+- [ ] **Step 5: Commit 5 — mobile normalisation**
+
+```bash
+cd /home/xear/govtech_de_tha
+git add section1_data_pipeline/src/membership_pipeline/transform.py \
+        section1_data_pipeline/tests/test_transform.py
+git commit -m "feat(section1): normalise mobile numbers to digits only
+
+Reduces mobile_no to digits before any length check. 304 source values contain a
+space, so skipping this step drops the count of valid 8-digit numbers from 1,241
+to 937 -- silently rejecting applicants who supplied a perfectly good number."
+```
+
+#### Pass B — birthday formatting and above_18 (commit 6)
+
+- [ ] **Step 6: Write the failing test (append to `tests/test_transform.py`)**
+
+```python
+from membership_pipeline.transform import (
+    above_18_expr,
+    add_derived_columns,
+    formatted_dob_expr,
+)
+
+
+def above_18_one(raw: str) -> bool:
+    df = pl.DataFrame({"date_of_birth": [raw]}, schema={"date_of_birth": pl.String})
+    return df.select(above_18_expr().alias("a")).item()
 
 
 def test_formatted_dob_is_yyyymmdd():
@@ -767,7 +825,7 @@ def test_add_derived_columns_produces_the_full_schema():
     assert out["dob_parsed"].dtype == pl.Date
 ```
 
-- [ ] **Step 2: Run the test to verify it fails**
+- [ ] **Step 7: Run the test to verify it fails**
 
 ```bash
 ./.venv/bin/pytest tests/test_transform.py -v
@@ -775,9 +833,9 @@ def test_add_derived_columns_produces_the_full_schema():
 
 Expected: `ImportError: cannot import name 'above_18_expr'`
 
-- [ ] **Step 3: Append to `transform.py`**
+- [ ] **Step 8: Append the remaining expressions to `transform.py`**
 
-Add to the imports at the top:
+Extend the config import at the top to include the age cutoff:
 
 ```python
 from membership_pipeline.config import (
@@ -790,12 +848,6 @@ from membership_pipeline.config import (
 Append:
 
 ```python
-def normalised_mobile_expr() -> pl.Expr:
-    """Digits only. 304 source values contain a space, which would otherwise
-    fail the 8-digit check despite being valid 8-digit numbers."""
-    return pl.col("mobile_no").str.replace_all(r"\D", "")
-
-
 def formatted_dob_expr() -> pl.Expr:
     """Birth date rendered as YYYYMMDD; null when the source was unparseable."""
     return parse_dob_expr().dt.strftime("%Y%m%d")
@@ -826,38 +878,15 @@ def add_derived_columns(df: pl.DataFrame) -> pl.DataFrame:
     )
 ```
 
-- [ ] **Step 4: Run the test to verify it passes**
+- [ ] **Step 9: Run the test to verify it passes**
 
 ```bash
-./.venv/bin/pytest tests/test_transform.py -v
+./.venv/bin/pytest tests/ -q
 ```
 
-Expected: `39 passed`
+Expected: zero failures, including the five new formatting and above_18 tests.
 
-- [ ] **Step 5: Commit 5 — mobile normalisation**
-
-Stage only the mobile work. If the tests above were written and passed in one pass, use
-`git add -p` to stage `normalised_mobile_expr` and its four tests alone; the two concerns are
-independent and must revert independently.
-
-```bash
-cd /home/xear/govtech_de_tha
-git add -p section1_data_pipeline/src/membership_pipeline/transform.py \
-           section1_data_pipeline/tests/test_transform.py
-git commit -m "feat(section1): normalise mobile numbers to digits only
-
-Reduces mobile_no to digits before any length check. 304 source values contain a
-space, so skipping this step drops the count of valid 8-digit numbers from 1,241
-to 937 -- silently rejecting applicants who supplied a perfectly good number."
-```
-
-Confirm the suite is still green at this commit:
-
-```bash
-cd section1_data_pipeline && ./.venv/bin/pytest tests/ -q
-```
-
-- [ ] **Step 6: Commit 6 — birthday formatting and the above_18 flag**
+- [ ] **Step 10: Commit 6 — birthday formatting and the above_18 flag**
 
 ```bash
 cd /home/xear/govtech_de_tha
@@ -1193,14 +1222,22 @@ Expected: `27 passed`
 
 - [ ] **Step 5: Commit 8 — RFC well-formedness**
 
-Stage `is_rfc_valid_email`, `rfc_valid_email_expr` and their tests only. The two halves of the
-email rule are independently revertible: one is a library delegation, the other is a business
-policy, and they fail for different reasons.
+**Do this task in two passes**, so each commit is a plain `git add` of a green tree. Steps 1–4
+above give the complete code; split it as follows and complete pass A fully before starting B.
+
+| | Pass A (commit 8) | Pass B (commit 9) |
+|---|---|---|
+| `validate.py` | imports, `is_rfc_valid_email`, `rfc_valid_email_expr` | `domain_allowed_expr` |
+| `test_validate.py` | `test_well_formed_addresses_pass_rfc_check`, `test_malformed_addresses_fail_rfc_check`, `test_rfc_expression_matches_the_scalar_function` | the `allowed` helper and every `*_policy*` test |
+
+Pass A must be green on its own — write only the pass-A imports from `config` that it actually
+uses, and add the rest in pass B.
 
 ```bash
 cd /home/xear/govtech_de_tha
-git add -p section1_data_pipeline/src/membership_pipeline/validate.py \
-           section1_data_pipeline/tests/test_validate.py
+./section1_data_pipeline/.venv/bin/pytest section1_data_pipeline/tests/ -q
+git add section1_data_pipeline/src/membership_pipeline/validate.py \
+        section1_data_pipeline/tests/test_validate.py
 git commit -m "feat(section1): validate email well-formedness via email-validator
 
 Delegates RFC 5322 and IDNA checking to email-validator rather than a hand-rolled
@@ -1958,15 +1995,23 @@ Expected: `batch=20260723T1000 in=4999 successful=706 unsuccessful=4293`, a 707-
 
 - [ ] **Step 9: Commit 12 — output publishing and archiving primitives**
 
-Stage `atomic_write_csv`, `archive_inputs`, `conftest.py`, and the two atomic-write tests.
-These are self-contained file-handling utilities with no dependency on `run_batch`, so they
-revert cleanly on their own.
+**Do this task in three passes**, so each commit is a plain `git add` of a green tree. Steps 1–8
+above give the complete code; split it as follows and complete each pass fully before the next.
+
+| | Pass A (commit 12) | Pass B (commit 13) | Pass C (commit 14) |
+|---|---|---|---|
+| files | `conftest.py`, `pipeline.py` imports + `atomic_write_csv` + `archive_inputs` | `pipeline.py` `BatchResult`, column tuples, `run_batch` | `__main__.py` |
+| tests | `test_atomic_write_leaves_no_temp_file`, `test_atomic_write_overwrites_an_existing_file` | every remaining test in `test_pipeline.py` | none |
+
+`atomic_write_csv` and `archive_inputs` are self-contained file-handling utilities with no
+dependency on `run_batch`, so pass A is green and revertible on its own.
 
 ```bash
 cd /home/xear/govtech_de_tha
-git add section1_data_pipeline/tests/conftest.py
-git add -p section1_data_pipeline/src/membership_pipeline/pipeline.py \
-           section1_data_pipeline/tests/test_pipeline.py
+./section1_data_pipeline/.venv/bin/pytest section1_data_pipeline/tests/ -q
+git add section1_data_pipeline/tests/conftest.py \
+        section1_data_pipeline/src/membership_pipeline/pipeline.py \
+        section1_data_pipeline/tests/test_pipeline.py
 git commit -m "feat(section1): publish outputs atomically and archive consumed inputs
 
 write_csv is not atomic, so buffering the frame in memory shrinks the window in
