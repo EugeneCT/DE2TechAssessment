@@ -1,7 +1,16 @@
 import polars as pl
 import pytest
 
-from membership_pipeline.validate import is_rfc_valid_email, rfc_valid_email_expr
+from membership_pipeline.validate import (
+    domain_allowed_expr,
+    is_rfc_valid_email,
+    rfc_valid_email_expr,
+)
+
+
+def allowed(address: str, policy: str) -> bool:
+    df = pl.DataFrame({"email": [address]}, schema={"email": pl.String})
+    return df.select(domain_allowed_expr(policy).alias("ok")).item()
 
 
 @pytest.mark.parametrize(
@@ -23,3 +32,57 @@ def test_malformed_addresses_fail_rfc_check(address):
 def test_rfc_expression_matches_the_scalar_function():
     df = pl.DataFrame({"email": ["a@b.com", "broken"]}, schema={"email": pl.String})
     assert df.select(rfc_valid_email_expr().alias("ok"))["ok"].to_list() == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("Kristen_Horn@lin.com", True),
+        ("Tony_Shepherd@petersen.com", True),
+        ("someone@example.net", True),
+        ("William_Dixon@woodward-fuller.biz", False),
+        ("Sandra_Williamson@dixon.info", False),
+        ("someone@example.org", False),
+    ],
+)
+def test_tld_policy_accepts_only_com_and_net(address, expected):
+    assert allowed(address, "tld") is expected
+
+
+def test_tld_policy_is_case_insensitive():
+    assert allowed("SOMEONE@EXAMPLE.COM", "tld") is True
+
+
+def test_tld_policy_is_not_fooled_by_com_inside_the_domain():
+    assert allowed("someone@com.example.org", "tld") is False
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("someone@emailprovider.com", True),
+        ("someone@emailprovider.net", True),
+        ("someone@lin.com", False),
+        ("someone@notemailprovider.com", False),
+    ],
+)
+def test_literal_policy_matches_the_briefs_wording(address, expected):
+    assert allowed(address, "literal") is expected
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("someone@gmail.com", True),
+        ("someone@hotmail.com", True),
+        ("someone@lin.com", False),
+        ("someone@smith.com", False),
+    ],
+)
+def test_provider_allowlist_policy(address, expected):
+    assert allowed(address, "provider_allowlist") is expected
+
+
+def test_unknown_policy_raises():
+    with pytest.raises(ValueError, match="daydreaming"):
+        domain_allowed_expr("daydreaming")
