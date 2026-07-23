@@ -70,3 +70,9 @@ def first_name_expr() -> pl.Expr:
 
 def last_name_expr() -> pl.Expr:
     return core_name_expr().str.split(" ").list.last().fill_null("")
+
+
+def normalised_mobile_expr() -> pl.Expr:
+    """Digits only. 304 source values contain a space, which would otherwise
+    fail the 8-digit check despite being valid 8-digit numbers."""
+    return pl.col("mobile_no").str.replace_all(r"\D", "")

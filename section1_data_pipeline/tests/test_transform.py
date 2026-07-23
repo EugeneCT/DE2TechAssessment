@@ -115,3 +115,28 @@ def test_surrounding_and_repeated_whitespace_is_normalised():
 
 def test_empty_name_yields_empty_parts():
     assert split_one("   ") == ("", "")
+
+
+from membership_pipeline.transform import normalised_mobile_expr
+
+
+def mobile_one(raw: str) -> str:
+    df = pl.DataFrame({"mobile_no": [raw]}, schema={"mobile_no": pl.String})
+    return df.select(normalised_mobile_expr().alias("m")).item()
+
+
+def test_spaces_are_stripped_from_mobile():
+    assert mobile_one("6655 1251") == "66551251"
+
+
+def test_digits_only_mobile_is_unchanged():
+    assert mobile_one("40601711") == "40601711"
+
+
+def test_mobile_leading_zeros_are_preserved():
+    """A string column, not an integer -- 0 must survive."""
+    assert mobile_one("06551251") == "06551251"
+
+
+def test_assorted_punctuation_is_stripped_from_mobile():
+    assert mobile_one("+65 6655-1251") == "6566551251"
