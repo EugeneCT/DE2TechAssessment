@@ -1,0 +1,18 @@
+FROM python:3.14-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /workspace/section1_data_pipeline
+
+COPY section1_data_pipeline/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+
+COPY section1_data_pipeline/pyproject.toml .
+COPY section1_data_pipeline/src/ src/
+RUN pip install --no-cache-dir --no-deps -e .
+
+COPY section1_data_pipeline/tests/ tests/
+COPY applications_dataset_1.csv applications_dataset_2.csv /workspace/
+
+CMD ["pytest", "tests/", "-q"]

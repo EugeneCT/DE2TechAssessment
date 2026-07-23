@@ -135,6 +135,8 @@ section1_data_pipeline/
 │   ├── duplicates/<batch-id>/   # files skipped as already-processed, same hashed-name scheme
 │   └── .processed_ledger.jsonl   # append-only JSONL record of every processed file's checksum
 ├── docker-compose.yaml   # postgres + airflow-init/webserver/scheduler for the DAG
+├── Dockerfile.test       # reproducible Python 3.14 image for the pytest suite
+├── Dockerfile.test.dockerignore  # limits its root build context to tests, source, and input CSVs
 ├── .env.example          # documents AIRFLOW_UID; copy to .env with your own id -u
 ├── pyproject.toml        # package metadata, pinned deps, pytest config
 └── requirements.txt      # same pinned deps for tools that read this file directly
@@ -462,6 +464,17 @@ pytest tests/ -q
 `tmp_path` data root (see `tests/conftest.py`'s `data_root`/`config`/
 `real_datasets` fixtures) — no test reads or writes the real `data/` directory,
 so running the suite never disturbs the committed processed datasets.
+
+For a submission-ready run with no local Python dependency, build from the repository root.
+The root context is required because the end-to-end fixtures copy the two original input CSVs:
+
+```bash
+docker build -f section1_data_pipeline/Dockerfile.test -t section1-tests .
+docker run --rm section1-tests
+```
+
+This image runs the same tests as the local command; it is a reproducible wrapper, not a second
+test implementation. GitHub Actions runs this exact image on every push and pull request.
 
 The end-to-end tests in `tests/test_pipeline.py` run the real pipeline against
 copies of both real, unmodified source CSVs (not synthetic fixtures) and assert

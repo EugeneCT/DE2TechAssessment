@@ -1,0 +1,9 @@
+**
+!applications_dataset_1.csv
+!applications_dataset_2.csv
+!section1_data_pipeline/pyproject.toml
+!section1_data_pipeline/requirements.txt
+!section1_data_pipeline/src/
+!section1_data_pipeline/src/**
+!section1_data_pipeline/tests/
+!section1_data_pipeline/tests/**
