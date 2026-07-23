@@ -49,7 +49,7 @@ GRANT USAGE ON SCHEMA public TO logistics_role, analytics_role, sales_role;
 
 -- None of the three roles gets CREATE on the schema -- ad hoc tables from any of
 -- them would sit outside this whole scheme by construction. Verified in
--- verify_access.sh: every one of the three service accounts is refused
+-- tests/test_access.py: every one of the three service accounts is refused
 -- "CREATE TABLE ... " with "permission denied for schema public".
 
 -- =============================================================================
@@ -117,7 +117,7 @@ GRANT SELECT ON v_transaction_totals TO analytics_role;
 
 -- Membership status via the reduced-disclosure view only (S3.3) -- see the view's
 -- definition and comment above. No GRANT of any kind exists on members itself
--- for analytics_role; verify_access.sh proves the resulting "permission denied".
+-- for analytics_role; tests/test_access.py proves the resulting "permission denied".
 GRANT SELECT ON v_member_profile TO analytics_role;
 
 -- Deliberately no INSERT/UPDATE/DELETE grant anywhere for analytics_role: the
@@ -176,7 +176,7 @@ GRANT SELECT (item_id, sku, item_name, is_active, discontinued_at)
 -- Scoped to logistics_role/analytics_role only, matching their existing
 -- broad-read grants above -- sales_role's access is deliberately narrow (one
 -- table, specific columns) and does not extend to tables that don't exist yet.
--- Demonstrated in verify_access.sh: a table created by sales_admin after this
+-- Demonstrated in tests/test_access.py: a table created by sales_admin after this
 -- script has run is readable by logistics_svc and analytics_svc with no
 -- additional GRANT, and still denied to sales_svc.
 -- =============================================================================

@@ -3,7 +3,7 @@
 A least-privilege role scheme for the Section 2 sales database, applied to a running
 container and proven with real `psql` sessions and real Postgres error text — not just
 written down. DDL: [`section2_database/initdb/04_roles.sql`](../../section2_database/initdb/04_roles.sql).
-Proof: [`verify_access.sh`](verify_access.sh), captured output in
+Proof: [`tests/test_access.py`](tests/test_access.py), captured output in
 [`VERIFICATION.md`](VERIFICATION.md).
 
 ## 1. The brief
@@ -163,23 +163,35 @@ statement appears in `04_roles.sql`; that's the tested answer, not an oversight.
 
 ## 6. Re-running the proof
 
+The self-contained Docker run builds a fresh Section 2 database and the pytest image, waits until
+the complete seed is queryable, runs the suite, and returns pytest's exit status:
+
 ```bash
-cd section2_database
-docker compose down -v          # drops the volume so initdb genuinely re-runs
-docker compose up -d --build
-# wait for the SECOND "database system is ready to accept connections" log line —
-# see section2_database/README.md; pg_isready alone reports ready too early.
-cd ..
-./section3_system_design/design1_database_access/verify_access.sh
+cd section3_system_design/design1_database_access
+docker compose up --build --abort-on-container-exit --exit-code-from access-tests
 ```
 
-`verify_access.sh` connects as `logistics_svc`, `analytics_svc`, and `sales_svc` in turn (dev
-passwords, see `04_roles.sql`) and runs every permitted and forbidden case listed above,
-printing `[PASS]`/`[FAIL]` per case with the real Postgres error text for every denial. It
-exits `0` only if every case matched its expected outcome — an unexpected success (a forbidden
-operation that worked) is treated as the finding it would be, not massaged into a pass.
-`CONTAINER`, `DB`, `ADMIN_USER`, `ADMIN_PASSWORD` are overridable environment variables if the
-container isn't named `section2_database-db-1`.
+PostgreSQL uses a Compose-managed `tmpfs`, so its test data is ephemeral and every stopped/start
+cycle initializes the database from empty. Use `docker compose down` afterward to remove the
+stopped containers and network.
+
+The pytest suite connects as `logistics_svc`, `analytics_svc`, and `sales_svc` in turn (dev
+passwords, see `04_roles.sql`) and runs every permitted and forbidden case listed above.
+Each case is independently reported by pytest, and assertion failures include the real Postgres
+error text. An unexpected success (a forbidden operation that worked) fails its test as a
+privilege leak. Fixtures restore mutated transactions and remove temporary rows and tables.
+The test image connects directly to PostgreSQL over the Compose network; it does not mount the
+host Docker socket.
+
+For a local pytest run against a database published on port 5432:
+
+```bash
+python -m pip install -r section3_system_design/design1_database_access/requirements.txt
+pytest section3_system_design/design1_database_access -q
+```
+
+`DB_HOST`, `DB_PORT`, `DB`, `ADMIN_USER`, and `ADMIN_PASSWORD` are overridable environment
+variables.
 
 The captured output of the last run against a freshly built container is in
 [`VERIFICATION.md`](VERIFICATION.md): **23 cases, 23 pass, 0 fail.**

@@ -1,0 +1,30 @@
+services:
+  db:
+    build:
+      context: ../../section2_database
+    environment:
+      POSTGRES_DB: sales
+      POSTGRES_USER: sales_admin
+      POSTGRES_PASSWORD: sales_admin_dev_only
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U sales_admin -d sales -q && psql -U sales_admin -d sales -tAc 'SELECT 1 FROM transaction_items LIMIT 1' | grep -q 1
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 10s
+
+  access-tests:
+    build: .
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB: sales
+      ADMIN_USER: sales_admin
+      ADMIN_PASSWORD: sales_admin_dev_only
+    depends_on:
+      db:
+        condition: service_healthy
