@@ -6,7 +6,7 @@ down this file; everything above that rule is a navigational index added on top 
 
 | # | Deliverable | Directory | Headline result |
 |---|---|---|---|
-| 1 | Data pipeline | [`section1_data_pipeline/`](section1_data_pipeline/) | 4,999 input rows → **706 successful / 4,293 unsuccessful**; 149 tests passing |
+| 1 | Data pipeline | [`section1_data_pipeline/`](section1_data_pipeline/) | 4,999 input rows → **706 successful / 4,293 unsuccessful**; 144 tests passing |
 | 2 | PostgreSQL database + ER diagram + SQL | [`section2_database/`](section2_database/) | Dockerfile + DDL stand up the schema; 706 members · 40 manufacturers · 200 items · 60,000 transactions · 180,504 line items; both required queries answered |
 | 3 (Design 1) | RBAC on the Section 2 database | [`section3_system_design/design1_database_access/`](section3_system_design/design1_database_access/) | 3 least-privilege roles (Logistics/Analytics/Sales); **23/23** grant cases proven against a running container |
 | 3 (Design 2) | GCP image-processing architecture | [`section3_system_design/design2_cloud_architecture/`](section3_system_design/design2_cloud_architecture/) | Diagram (draw.io/PNG/Mermaid) + written design + Terraform (53 resources) — **validated, never applied** |
@@ -24,7 +24,7 @@ Each command below is independent and assumes the repo root as the starting dire
 
 ```bash
 # Section 1 — containerised pipeline tests
-docker build -f section1_data_pipeline/Dockerfile.test -t section1-tests . && docker run --rm section1-tests  # 149 passed
+docker build -f section1_data_pipeline/Dockerfile.test -t section1-tests . && docker run --rm section1-tests  # 144 passed
 
 # Section 2 — database up; healthcheck gates on seeded data, not just pg_isready
 (cd section2_database && docker compose up -d --build)                       # wait for "healthy"
@@ -37,7 +37,7 @@ docker build -f section1_data_pipeline/Dockerfile.test -t section1-tests . && do
 ```
 
 The same pytest checks run automatically through
-[`tests.yml`](.github/workflows/tests.yml) on every push and pull request: 149 Section 1
+[`tests.yml`](.github/workflows/tests.yml) on every push and pull request: 144 Section 1
 pipeline tests and 23 Section 3 database-access tests.
 
 ---

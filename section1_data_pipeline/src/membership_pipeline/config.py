@@ -11,10 +11,6 @@ from pathlib import Path
 # which is not *over* 18, so the last qualifying birth date is 2003-12-31.
 AGE_CUTOFF_DOB = date(2003, 12, 31)
 
-# The brief's literal wording. Retained so the `literal` policy is runnable and its
-# result (zero successful applications) is reproducible rather than merely asserted.
-LITERAL_EMAIL_DOMAINS = ("emailprovider.com", "emailprovider.net")
-
 ALLOWED_TLDS = ("com", "net")
 
 PROVIDER_ALLOWLIST = frozenset({
@@ -23,7 +19,7 @@ PROVIDER_ALLOWLIST = frozenset({
     "protonmail.com", "proton.me", "gmx.com", "zoho.com", "yandex.com", "mail.com",
 })
 
-VALID_EMAIL_POLICIES = frozenset({"tld", "literal", "provider_allowlist"})
+VALID_EMAIL_POLICIES = frozenset({"tld", "provider_allowlist"})
 
 DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[2] / "data"
 

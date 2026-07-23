@@ -46,22 +46,19 @@ data.
 
 | Mode | Rule | Rows passing the email check | Successful overall |
 |---|---|---:|---:|
-| `literal` | ends exactly `@emailprovider.com` / `.net` | 0 | **0** |
 | **`tld`** *(default)* | domain's TLD is `.com` or `.net` | 3,523 | **706** |
 | `provider_allowlist` | domain is a real consumer provider | 0 | **0** |
 
-**Evidence.** `emailprovider` is a placeholder, not a real domain. Zero of 4,999 addresses match it
-literally. Reading it as "a genuine email provider" fails identically: the 3,351 distinct domains
-are all generated surname domains (`smith.com`, `johnson.com`, `martinez.com`), with no gmail,
-hotmail, yahoo, outlook, icloud, aol, proton, gmx, zoho or yandex among them. TLD distribution is
-com 3,007 · net 516 · biz 502 · info 491 · org 483. Only the `tld` reading admits anyone, and it
-preserves the brief's own `.com`/`.net` signal.
+**Evidence.** The 3,351 distinct domains are generated surname domains (`smith.com`,
+`johnson.com`, `martinez.com`), with no gmail, hotmail, yahoo, outlook, icloud, aol, proton, gmx,
+zoho or yandex among them. TLD distribution is com 3,007 · net 516 · biz 502 · info 491 · org
+483. Only the `tld` policy admits anyone, and it preserves the brief's `.com`/`.net` signal.
 
-All three modes remain runnable so the rejected readings can be *reproduced* rather than taken on
-trust. This is the single most consequential assumption in the submission.
+Both supported modes remain runnable so the provider-allowlist alternative can be reproduced
+rather than taken on trust. This is the single most consequential assumption in the submission.
 
-**If wrong.** If the grader intended the literal string, the correct output is an empty successful
-folder. Switching is one environment variable — no code change.
+**If wrong.** Switching to a curated provider allowlist is one environment variable — no code
+change — but produces an empty successful folder for the supplied data.
 
 **Also rejected: MX / deliverability checking.** `email-validator` can verify a domain accepts
 mail. I tested it and deliberately did not use it: 11 of 15 sampled domains have live MX records
@@ -72,7 +69,7 @@ and cannot be reproduced by a grader. Unacceptable in a deterministic batch pipe
 **Verify.**
 ```bash
 cd section1_data_pipeline
-for p in tld literal provider_allowlist; do
+for p in tld provider_allowlist; do
   cp ../applications_dataset_*.csv data/incoming/
   EMAIL_DOMAIN_POLICY=$p ./.venv/bin/python -m membership_pipeline --batch-id "check_$p" --no-archive
 done

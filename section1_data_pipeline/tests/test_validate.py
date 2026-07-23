@@ -78,19 +78,6 @@ def test_tld_policy_rejects_domains_containing_but_not_ending_in_the_tld(address
 @pytest.mark.parametrize(
     ("address", "expected"),
     [
-        ("someone@emailprovider.com", True),
-        ("someone@emailprovider.net", True),
-        ("someone@lin.com", False),
-        ("someone@notemailprovider.com", False),
-    ],
-)
-def test_literal_policy_matches_the_briefs_wording(address, expected):
-    assert allowed(address, "literal") is expected
-
-
-@pytest.mark.parametrize(
-    ("address", "expected"),
-    [
         ("someone@gmail.com", True),
         ("someone@hotmail.com", True),
         ("someone@lin.com", False),

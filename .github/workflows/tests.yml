@@ -28,7 +28,7 @@ jobs:
           --tag section1-pipeline-tests
           .
 
-      - name: Run 149 pipeline tests
+      - name: Run 144 pipeline tests
         run: docker run --rm section1-pipeline-tests
 
   section-3-database-access:

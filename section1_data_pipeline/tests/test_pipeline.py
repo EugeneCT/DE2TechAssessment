@@ -140,14 +140,6 @@ def test_empty_drop_folder_is_a_no_op(config):
     assert list(config.successful_dir.iterdir()) == []
 
 
-def test_literal_policy_yields_no_successful_applications(real_datasets, data_root):
-    """Demonstrates why the brief's literal wording is not the default."""
-    literal = Config(data_root=data_root, email_domain_policy="literal")
-    result = run_batch(BATCH, literal)
-    assert result.successful_rows == 0
-    assert result.unsuccessful_rows == 4999
-
-
 def test_provider_allowlist_policy_yields_no_successful_applications(real_datasets, data_root):
     allowlist = Config(data_root=data_root, email_domain_policy="provider_allowlist")
     result = run_batch(BATCH, allowlist)

@@ -22,8 +22,8 @@ def test_default_email_policy_is_tld(monkeypatch, tmp_path):
 
 
 def test_email_policy_read_from_env(monkeypatch, tmp_path):
-    monkeypatch.setenv("EMAIL_DOMAIN_POLICY", "literal")
-    assert load_config(data_root=tmp_path).email_domain_policy == "literal"
+    monkeypatch.setenv("EMAIL_DOMAIN_POLICY", "provider_allowlist")
+    assert load_config(data_root=tmp_path).email_domain_policy == "provider_allowlist"
 
 
 def test_unknown_email_policy_is_rejected(monkeypatch, tmp_path):
@@ -33,7 +33,7 @@ def test_unknown_email_policy_is_rejected(monkeypatch, tmp_path):
 
 
 def test_all_policies_are_known():
-    assert VALID_EMAIL_POLICIES == {"tld", "literal", "provider_allowlist"}
+    assert VALID_EMAIL_POLICIES == {"tld", "provider_allowlist"}
 
 
 def test_config_exposes_the_four_data_directories(tmp_path):

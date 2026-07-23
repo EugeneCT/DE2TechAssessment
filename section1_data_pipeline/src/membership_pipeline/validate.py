@@ -7,7 +7,6 @@ from email_validator import EmailNotValidError, validate_email
 
 from membership_pipeline.config import (
     ALLOWED_TLDS,
-    LITERAL_EMAIL_DOMAINS,
     PROVIDER_ALLOWLIST,
     VALID_EMAIL_POLICIES,
 )
@@ -46,12 +45,6 @@ def domain_allowed_expr(policy: str) -> pl.Expr:
         )
 
     address = pl.col("email").fill_null("").str.strip_chars().str.to_lowercase()
-
-    if policy == "literal":
-        # The brief's exact wording. Matches nothing in the supplied data.
-        return pl.any_horizontal(
-            *[address.str.ends_with(f"@{domain}") for domain in LITERAL_EMAIL_DOMAINS]
-        )
 
     # Everything after the final '@' is the domain.
     domain = address.str.split("@").list.last()
