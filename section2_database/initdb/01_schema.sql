@@ -1,0 +1,193 @@
+-- Section 2 — sales database schema.
+--
+-- Design decisions are recorded in /assumptions.md (section "Section 2 — proposed, not
+-- yet built", entries S2.1-S2.13). This file implements them; it does not re-argue them.
+-- Two are worth having in front of you while reading the DDL below:
+--
+--   * membership_id (on members) is NOT unique. The brief's ID format
+--     <last_name>_<sha256(YYYYMMDD)[:5]> collides whenever two members share a surname
+--     and a birthday -- confirmed in Section 1's data (Williamson_2b72a, 705 distinct
+--     IDs across 706 members). member_id is the surrogate primary key; membership_id is
+--     a natural-but-non-unique business attribute, indexed but not constrained unique.
+--
+--   * unit_price / unit_weight_kg on transaction_items are snapshotted at time of sale,
+--     not looked up live from items. items.cost is mutable; without the snapshot,
+--     "top 10 members by spending" would reprice every past order at today's cost.
+
+BEGIN;
+
+-- ---------------------------------------------------------------------------
+-- manufacturers
+-- ---------------------------------------------------------------------------
+CREATE TABLE manufacturers (
+    manufacturer_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    manufacturer_name TEXT NOT NULL UNIQUE,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ---------------------------------------------------------------------------
+-- members
+-- Loaded from Section 1's successful-applications output (706 rows). See
+-- assumptions.md S2.1, S2.6, S2.10, S2.11.
+-- ---------------------------------------------------------------------------
+CREATE TABLE members (
+    member_id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    -- Deliberately NOT unique -- see file header and assumptions.md A6 / S2.1.
+    membership_id  TEXT NOT NULL,
+    first_name     TEXT NOT NULL,
+    last_name      TEXT NOT NULL,
+    email          TEXT NOT NULL UNIQUE,
+    date_of_birth  DATE NOT NULL,
+    mobile_no      TEXT NOT NULL CHECK (mobile_no ~ '^[0-9]{8}$'),
+    above_18       BOOLEAN NOT NULL,
+    -- TEXT + CHECK rather than a Postgres ENUM: widening the allowed set (e.g. adding
+    -- a 'rejected' status per assumptions.md S2.11) is one ALTER TABLE ... CHECK
+    -- statement, not a type migration that touches every column using the enum.
+    status         TEXT NOT NULL DEFAULT 'active'
+                       CHECK (status IN ('active', 'inactive', 'suspended')),
+    joined_at      TIMESTAMPTZ NOT NULL,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- ---------------------------------------------------------------------------
+-- items
+-- sku is the catalogue natural key (assumptions.md S2.13): it is what lets
+-- legitimate pack-size / colour variants share an item_name without colliding.
+-- ---------------------------------------------------------------------------
+CREATE TABLE items (
+    item_id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    sku              TEXT NOT NULL UNIQUE,
+    item_name        TEXT NOT NULL,
+    manufacturer_id  BIGINT NOT NULL REFERENCES manufacturers (manufacturer_id)
+                         ON DELETE RESTRICT,
+    cost             NUMERIC(12, 2) NOT NULL CHECK (cost >= 0),
+    weight_kg        NUMERIC(10, 3) NOT NULL CHECK (weight_kg > 0),
+    -- Soft-delete flag: Section 3 lets the Sales team "remove old items", but a hard
+    -- delete would orphan every historical transaction_items row that references it
+    -- (and items.item_id is ON DELETE RESTRICT downstream, so a hard delete of a
+    -- referenced item is rejected by the database regardless).
+    is_active        BOOLEAN NOT NULL DEFAULT TRUE,
+    discontinued_at  TIMESTAMPTZ NULL,
+    -- A retired item must record when it was retired, and an active item must not.
+    CHECK (is_active OR discontinued_at IS NOT NULL)
+    -- No UNIQUE (item_name, manufacturer_id): sku already carries identity, and this
+    -- constraint would block legitimate variants (e.g. two pack sizes of one product
+    -- from the same manufacturer) that legitimately share a name.
+);
+
+-- ---------------------------------------------------------------------------
+-- transactions
+-- ---------------------------------------------------------------------------
+CREATE TABLE transactions (
+    transaction_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    member_id       BIGINT NOT NULL REFERENCES members (member_id) ON DELETE RESTRICT,
+    status          TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (status IN ('pending', 'completed', 'cancelled', 'refunded')),
+    transacted_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    completed_at    TIMESTAMPTZ NULL,
+    -- The two columns can never disagree: completed_at is set if and only if the
+    -- status is 'completed'.
+    CHECK ((status = 'completed') = (completed_at IS NOT NULL))
+);
+
+-- ---------------------------------------------------------------------------
+-- transaction_items
+-- Line items. unit_price / unit_weight_kg are snapshotted at time of sale -- see
+-- file header and assumptions.md S2.4.
+-- ---------------------------------------------------------------------------
+CREATE TABLE transaction_items (
+    transaction_item_id  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    transaction_id       BIGINT NOT NULL REFERENCES transactions (transaction_id)
+                              ON DELETE CASCADE,
+    -- RESTRICT (not CASCADE, not SET NULL): an item that has ever been sold cannot be
+    -- hard-deleted while a line item still references it. This is what makes Section
+    -- 3's "Sales removes old items" a soft delete (items.is_active) rather than a
+    -- data-loss event for historical orders.
+    item_id               BIGINT NOT NULL REFERENCES items (item_id) ON DELETE RESTRICT,
+    quantity              INT NOT NULL CHECK (quantity > 0),
+    unit_price            NUMERIC(12, 2) NOT NULL CHECK (unit_price >= 0),
+    unit_weight_kg        NUMERIC(10, 3) NOT NULL CHECK (unit_weight_kg > 0),
+    line_price            NUMERIC(14, 2) GENERATED ALWAYS AS (quantity * unit_price) STORED,
+    line_weight_kg        NUMERIC(13, 3) GENERATED ALWAYS AS (quantity * unit_weight_kg) STORED,
+    -- One line per (transaction, item): a repeat purchase of the same item in the same
+    -- order increases quantity on the existing line rather than adding a second line.
+    -- This UNIQUE constraint also gives transaction_id a leading index for free, so no
+    -- separate plain index on transaction_id is created below.
+    UNIQUE (transaction_id, item_id)
+);
+
+-- ---------------------------------------------------------------------------
+-- v_transaction_totals
+-- The brief lists "Total items price" and "Total items weight" as attributes of a
+-- transaction (assumptions.md S2.5). They are derived here, not stored on
+-- transactions, so a header total can never drift from its own line items.
+-- A transaction with no line items yet still appears, with zero totals.
+-- ---------------------------------------------------------------------------
+CREATE VIEW v_transaction_totals AS
+SELECT
+    t.transaction_id,
+    t.member_id,
+    t.status,
+    t.transacted_at,
+    COALESCE(SUM(ti.line_price), 0)::NUMERIC(14, 2)      AS total_items_price,
+    COALESCE(SUM(ti.line_weight_kg), 0)::NUMERIC(13, 3)  AS total_items_weight_kg,
+    COUNT(ti.transaction_item_id)                        AS line_count,
+    COALESCE(SUM(ti.quantity), 0)                        AS total_units
+FROM transactions t
+LEFT JOIN transaction_items ti ON ti.transaction_id = t.transaction_id
+GROUP BY t.transaction_id, t.member_id, t.status, t.transacted_at;
+
+-- ---------------------------------------------------------------------------
+-- Indexes
+-- Postgres does not create an index automatically for a plain foreign-key column
+-- (only PRIMARY KEY / UNIQUE get one implicitly) -- each FK-following index below
+-- is added explicitly, and each is annotated with the query or operation it serves.
+-- ---------------------------------------------------------------------------
+
+-- Non-unique by design: membership_id collides (see file header). Lets downstream
+-- lookups ("find the member(s) behind this membership_id") avoid a sequential scan
+-- without pretending the value is a key.
+CREATE INDEX idx_members_membership_id ON members (membership_id);
+COMMENT ON INDEX idx_members_membership_id IS
+    'Non-unique lookup index on membership_id (business key collides by design -- see assumptions.md A6/S2.1).';
+
+-- Serves both "a member's transaction history" lookups and ON DELETE RESTRICT on
+-- transactions.member_id, which otherwise forces a sequential scan of transactions
+-- on every attempted members delete to check for dependents.
+CREATE INDEX idx_transactions_member_id ON transactions (member_id);
+COMMENT ON INDEX idx_transactions_member_id IS
+    'Speeds up per-member transaction lookups and the FK-RESTRICT dependent-row check on members deletes.';
+
+-- Equality column first (status), range/sort column second (transacted_at DESC):
+-- serves "completed transactions in the last N days", Logistics' worklist of pending
+-- transactions ordered by recency, and similar status-filtered, time-ordered scans.
+CREATE INDEX idx_transactions_status_transacted_at
+    ON transactions (status, transacted_at DESC);
+COMMENT ON INDEX idx_transactions_status_transacted_at IS
+    'Status-filtered, recency-ordered transaction scans (e.g. pending/completed worklists).';
+
+-- INCLUDE (quantity) lets "top 3 most frequently bought items"
+-- (GROUP BY item_id, SUM(quantity)) run as an index-only scan on transaction_items,
+-- never touching the heap.
+CREATE INDEX idx_transaction_items_item_id
+    ON transaction_items (item_id) INCLUDE (quantity);
+COMMENT ON INDEX idx_transaction_items_item_id IS
+    'Index-only scan support for the required "top 3 most frequently bought items" aggregate.';
+
+-- Serves item lookups/listings scoped to one manufacturer, and the FK-RESTRICT
+-- dependent-row check on items.manufacturer_id.
+CREATE INDEX idx_items_manufacturer_id ON items (manufacturer_id);
+COMMENT ON INDEX idx_items_manufacturer_id IS
+    'Speeds up per-manufacturer item listings and the FK-RESTRICT dependent-row check on manufacturers deletes.';
+
+-- PROVISIONAL. Intended to make "top 10 members by spending"
+-- (transactions JOIN transaction_items GROUP BY member_id via line_price) an
+-- index-only scan on transaction_items. Not yet measured against EXPLAIN ANALYZE on
+-- real data volumes -- a later task should confirm the planner actually chooses it
+-- over the (transaction_id, item_id) unique index before keeping it. Drop it if unused.
+CREATE INDEX idx_transaction_items_txn_covering
+    ON transaction_items (transaction_id) INCLUDE (line_price);
+COMMENT ON INDEX idx_transaction_items_txn_covering IS
+    'PROVISIONAL: intended for index-only "top 10 spenders" aggregation. Verify planner usage before keeping.';
+
+COMMIT;

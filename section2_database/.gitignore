@@ -1,0 +1,3 @@
+# Local Postgres data volume if compose is ever run with a bind mount instead of the
+# named volume declared in docker-compose.yml.
+pgdata/

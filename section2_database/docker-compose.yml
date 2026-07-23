@@ -1,0 +1,22 @@
+# Convenience wrapper around the Dockerfile -- not the primary artifact. The image
+# alone (docker build + docker run) stands up the same database with no compose
+# dependency; this just adds a named volume and a healthcheck for local iteration.
+services:
+  db:
+    build: .
+    environment:
+      POSTGRES_DB: sales
+      POSTGRES_USER: sales_admin
+      POSTGRES_PASSWORD: sales_admin_dev_only
+    ports:
+      - "5432:5432"
+    volumes:
+      - sales-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "sales_admin", "-d", "sales"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  sales-db-data:
