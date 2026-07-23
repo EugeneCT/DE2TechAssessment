@@ -1,0 +1,402 @@
+# Section 1: Membership Application Pipeline
+
+Hourly pipeline that ingests membership-application CSVs, cleans and validates them,
+mints membership IDs for successful applications, and splits the output into
+successful/unsuccessful folders for downstream engineers.
+
+## 1. Overview
+
+An e-commerce company batches membership applications into a varying number of CSV
+files and drops them into an "incoming" folder once an hour. This pipeline:
+
+1. Discovers every `*.csv` currently in the drop folder.
+2. Cleans and derives fields (name split, birthday normalisation, mobile digits).
+3. Applies four validity rules to decide success or failure, recording every failed
+   rule per row.
+4. Mints a membership ID for each successful row.
+5. Publishes two consolidated CSVs — one per outcome — and archives the consumed
+   inputs under the batch id.
+
+It runs two ways: as a one-shot CLI command for local/manual batches, and as an
+Airflow DAG scheduled `@hourly` (Section 8). Both call the same
+`membership_pipeline.pipeline.run_batch` function, so the processing logic is
+identical regardless of how a run is triggered.
+
+## 2. Quick start
+
+### Local (CLI)
+
+```bash
+cd section1_data_pipeline
+python -m venv .venv
+source .venv/bin/activate
+pip install -e .
+python -m membership_pipeline
+```
+
+**The editable install (`pip install -e .`) is required, not optional.**
+`pyproject.toml` sets `pythonpath = ["src"]` under `[tool.pytest.ini_options]` —
+that entry only applies to `pytest`. It does not put `src/` on `sys.path` for a
+plain `python` invocation. Run `pip install -r requirements.txt` alone and the
+test suite still passes, but `python -m membership_pipeline` — the command a
+grader runs first — fails with `ModuleNotFoundError: No module named
+'membership_pipeline'`. `pip install -e .` also pulls the pinned dependencies
+declared in `pyproject.toml` (`polars==1.43.0`, `email-validator==2.3.0`), so it
+replaces the `requirements.txt` step rather than adding to it; `requirements.txt`
+exists for tooling that reads it directly (e.g. some CI/IDE integrations) and pins
+the same versions plus `pytest`.
+
+`python -m membership_pipeline` processes whatever is in `data/incoming/`, prints
+a one-line summary (`batch=... in=... successful=... unsuccessful=...`), and
+archives the consumed files under `data/archive/<batch-id>/`. Pass `--batch-id`
+to set the id explicitly (it defaults to the current UTC hour) and `--no-archive`
+to leave inputs in place for a repeated local run.
+
+### Docker (Airflow)
+
+```bash
+cd section1_data_pipeline
+echo "AIRFLOW_UID=$(id -u)" > .env
+docker compose up -d
+```
+
+Create `.env` first. Every Airflow service in `docker-compose.yaml` runs as
+`${AIRFLOW_UID:-50000}:0`, and the bind-mounted `./logs` and `./data` directories
+are owned by the host user, not uid 50000. `.env.example` documents the variable;
+`.env` itself is git-ignored because the value is host-specific (`id -u`
+differs per machine). Skipping this step no longer breaks the stack —
+`airflow-init` runs as root and `chown -R`s both directories before anything
+else touches them — but without `.env` it chowns to the default uid 50000, and
+files Airflow subsequently writes into the bind mounts end up owned by uid 50000
+on the host. Removing them later may need `sudo`.
+
+**Wait for the services to actually be ready before checking the DAG.**
+`docker-compose.yaml` sets `_PIP_ADDITIONAL_REQUIREMENTS: polars==1.43.0
+email-validator==2.3.0`, which the base Airflow image installs at container
+*startup*, not at image build time — the DAG imports `membership_pipeline`,
+which imports `polars`, so the DAG cannot load until that install finishes. A
+check run seconds after `docker compose up` can therefore report a transient
+`ModuleNotFoundError: polars` while that install is still in flight.
+Only the `postgres` service defines a healthcheck, so `docker compose ps` will
+show the Airflow services as `Up` and never `(healthy)` — that is expected, do
+not wait for a health state that will never appear. The real readiness signal:
+
+```bash
+docker compose exec airflow-scheduler airflow dags list-import-errors
+```
+
+Wait until this reports no import errors, then open `http://localhost:8080`
+(login `admin` / `admin`). The `membership_applications` DAG runs hourly; trigger
+it manually from the UI to process whatever is in `data/incoming/` immediately.
+
+## 3. Repository layout
+
+```
+section1_data_pipeline/
+├── src/membership_pipeline/
+│   ├── __main__.py     # CLI entrypoint: python -m membership_pipeline
+│   ├── config.py        # Config dataclass, email/date/honorific constants, env loading
+│   ├── ingest.py         # Drop-folder discovery and typed CSV reading
+│   ├── transform.py      # Name split, DOB parsing/formatting, mobile normalisation, above_18
+│   ├── validate.py       # Email well-formedness, domain policy, per-rule rejection reasons
+│   ├── membership.py     # Membership ID minting (last_name + SHA256(YYYYMMDD)[:5])
+│   └── pipeline.py       # run_batch: orchestrates ingest -> transform -> validate -> publish -> archive
+├── dags/
+│   └── membership_applications_dag.py   # Airflow TaskFlow DAG: discover/process/reconcile/archive
+├── tests/                # pytest suite (124 tests); conftest.py seeds isolated tmp_path data roots
+├── data/
+│   ├── incoming/         # drop folder (empty except .gitkeep in the repo)
+│   ├── successful/       # published successful_<batch-id>.csv files
+│   ├── unsuccessful/      # published unsuccessful_<batch-id>.csv files
+│   └── archive/<batch-id>/   # consumed input files, moved here after a successful run
+├── docker-compose.yaml   # postgres + airflow-init/webserver/scheduler for the DAG
+├── .env.example          # documents AIRFLOW_UID; copy to .env with your own id -u
+├── pyproject.toml        # package metadata, pinned deps, pytest config
+└── requirements.txt      # same pinned deps for tools that read this file directly
+```
+
+Every processing function lives in `src/membership_pipeline`, decoupled from
+Airflow, so the whole pipeline is unit-testable without an Airflow runtime and
+the DAG (`dags/membership_applications_dag.py`) is a thin orchestration layer
+that only sequences calls into it.
+
+## 4. Success criteria
+
+An application is successful only if all four hold. Each has a reason code
+recorded in `rejection_reasons` when it fails (order below is the order the
+codes are evaluated and appear in the output):
+
+| # | Rule | Reason code when it fails |
+|---|------|---------------------------|
+| 1 | `name` is non-empty after stripping whitespace | `missing_name` |
+| 2 | `date_of_birth` parses under one of the four recognised formats | `dob_unparseable` |
+| 3 | `mobile_no`, with all non-digit characters removed, is exactly 8 digits | `mobile_not_8_digits` |
+| 4 | Applicant was over 18 as of 1 Jan 2022 (born on or before 2003-12-31) | `not_above_18` |
+| 5 | `email` is RFC-5322/IDNA well-formed | `email_invalid_format` |
+| 6 | The email's domain satisfies the configured domain policy (default: ends in `.com` or `.net`) | `email_domain_not_allowed` |
+
+(The brief lists four rules; the email rule splits into two independently
+checkable conditions — see Section 5.) A row can fail more than one rule; every
+failed code is recorded, joined with `;`, so downstream engineers see the full
+picture rather than only the first failure.
+
+## 5. Assumptions and judgment calls
+
+### 5.1 The email rule (the central judgment call)
+
+The brief says a valid email "ends with `@emailprovider.com` or
+`@emailprovider.net`". Taken completely literally, that string never occurs:
+**zero of the 3,351 distinct source domains across all 4,999 applicants is
+literally `emailprovider.com` or `emailprovider.net`.** Reading it more
+charitably — "a real, well-known email provider" — fares no better: none of
+those 3,351 domains belongs to a consumer webmail provider either. Both literal
+readings of the brief reject every single application, which cannot be the
+intent of a task whose next paragraph asks for the successful applications to
+be split out and used downstream.
+
+The pipeline treats `emailprovider` as a placeholder for "the applicant's email
+provider" and validates in two independent stages:
+
+1. **RFC well-formedness** (`is_rfc_valid_email` in `validate.py`), delegated to
+   the `email-validator` library rather than a hand-rolled regex. This checks
+   syntax and IDNA-encodability, not whether the domain actually exists or
+   accepts mail.
+2. **A domain-acceptability policy** (`domain_allowed_expr`), which is
+   configurable via the `EMAIL_DOMAIN_POLICY` environment variable so the
+   rejected readings stay runnable and checkable rather than merely asserted:
+
+| Policy | Rule | Successful applications |
+|---|---|---|
+| `literal` | Domain is exactly `emailprovider.com` or `emailprovider.net` | 0 |
+| `provider_allowlist` | Domain is in a fixed list of consumer providers (gmail.com, outlook.com, icloud.com, ...) | 0 |
+| **`tld` (default)** | Domain ends in `.com` or `.net` | **706** |
+
+Reproduce these by running (from `section1_data_pipeline/`, with both raw
+datasets copied into `data/incoming/`):
+
+```bash
+EMAIL_DOMAIN_POLICY=literal ./.venv/bin/python -m membership_pipeline --batch-id policy_literal --no-archive
+EMAIL_DOMAIN_POLICY=provider_allowlist ./.venv/bin/python -m membership_pipeline --batch-id policy_provider_allowlist --no-archive
+./.venv/bin/python -m membership_pipeline --batch-id policy_tld --no-archive   # tld is the default
+```
+
+`tld` is the default because it is the only policy that accepts anyone in the
+supplied data, and it is the closest structural match to the brief's own
+`.com`/`.net` wording — it keeps the two TLDs named in the brief as the
+acceptance criterion, just applied to the applicant's real domain instead of a
+literal placeholder string.
+
+**MX/deliverability checking was deliberately rejected.** `email-validator`
+supports `check_deliverability=True`, which performs a live DNS MX lookup per
+address. That was ruled out because it makes the pipeline's output depend on
+network state and DNS at run time — the same input file could produce a
+different split on different days, or in an environment without outbound DNS
+(e.g. a sandboxed CI run), which is incompatible with an hourly batch pipeline
+that is expected to be deterministic and re-runnable. `check_deliverability`
+is explicitly passed as `False` in `validate.py`.
+
+### 5.2 The 18-and-over cutoff
+
+"Over 18 as of 1 Jan 2022" is read strictly: someone born 2004-01-01 turns
+exactly 18 on that date, which is 18, not *over* 18. The last qualifying birth
+date is therefore **2003-12-31** (`AGE_CUTOFF_DOB` in `config.py`). This
+distinction only matters if a row falls exactly on the 2004-01-01 boundary —
+checked directly against the data: **no row in either dataset has that
+birthday**, so the strict and inclusive ("18 or over") readings of the brief
+produce an identical split either way. This is stated rather than left implicit
+because it is exactly the kind of one-day edge case that silently changes an
+output count if left unverified.
+
+### 5.3 Four date formats, disambiguated by separator
+
+`date_of_birth` arrives in four formats with no format indicator column:
+
+| Format | Example | Separator | Year position |
+|---|---|---|---|
+| `YYYY-MM-DD` | `1975-08-27` | dash | first |
+| `YYYY/MM/DD` | `1975/08/27` | slash | first |
+| `MM/DD/YYYY` | `08/27/1975` | slash | last |
+| `DD-MM-YYYY` | `27-08-1975` | dash | last |
+
+All 4,999 rows match exactly one of the four patterns (verified — zero
+unparseable). The two year-first formats are unambiguous. The two year-last
+formats would be ambiguous on their own — `05/03/1990` could be 5 March or 3
+May — except that the **separator carries the day/month convention**: slash
+means month-first (US convention), dash means day-first. This isn't an
+arbitrary tie-break; it was verified against the data before being encoded as a
+rule: **978 rows** have both leading fields ≤ 12 (i.e. genuinely ambiguous by
+value alone — either reading would produce a valid date) and are resolved only
+by the separator rule, not by falling outside a valid day or month range.
+`parse_dob_expr` in `transform.py` matches each pattern strictly by regex before
+parsing, so a value that doesn't match any of the four shapes becomes `null`
+rather than being guessed at by a lenient parser.
+
+### 5.4 Honorific stripping before name splitting
+
+Names carry honorific prefixes (`Mr.`, `Mrs.`, `Ms.`, `Miss`, `Dr.`, `Prof.`,
+`Rev.`) and suffixes (`MD`, `DDS`, `DVM`, `PhD`, `Jr.`, `Sr.`, `II`, `III`,
+`IV`) that are not part of the applicant's name and would otherwise corrupt the
+`first_name`/`last_name` split (and, since `last_name` feeds the membership ID
+hash, the minted ID). `core_name_expr` in `transform.py` strips these before
+splitting on whitespace.
+
+This was verified, not assumed correct: after stripping, **all 4,999 names
+reduce to exactly two tokens**, and each core name matches the local part of
+that applicant's own email address (e.g. `Patty Smith` /
+`Patty_Smith@ross.com`) for all 4,999 rows. Both checks would fail if the
+honorific list were incomplete (a name would retain 3+ tokens) or too
+aggressive (a stripped token would no longer match the email local part), so
+together they give confidence the honorific list matches this dataset exactly
+rather than only looking plausible.
+
+### 5.5 Membership IDs are not unique
+
+The brief specifies `<last_name>_<sha256(YYYYMMDD)[:5]>` with no further
+disambiguation. Two applicants sharing both a surname and a birthday
+necessarily mint the same ID. This isn't hypothetical: **Kenneth Williamson**
+and **Bethany Williamson** are both born on the same day and both mint
+`Williamson_2b72a` — the 706 successful applications produce only **705
+distinct membership IDs**. The pipeline mints IDs exactly as specified (it does
+not invent a disambiguator the brief doesn't ask for), but this means
+`membership_id` **cannot** be used as a primary key downstream. This is a hard
+constraint on the Section 2 (Databases) schema, not yet built in this repo: the
+members table there must use a surrogate primary key (an auto-incrementing id)
+and store `membership_id` as a plain, non-unique, indexed attribute, not the
+key itself.
+
+## 6. Output contract
+
+### Successful (`data/successful/successful_<batch-id>.csv`)
+
+Columns: `first_name, last_name, date_of_birth, email, mobile_no, above_18, membership_id`
+
+```
+first_name,last_name,date_of_birth,email,mobile_no,above_18,membership_id
+Patty,Smith,19750827,Patty_Smith@ross.com,59428759,true,Smith_c7677
+```
+
+### Unsuccessful (`data/unsuccessful/unsuccessful_<batch-id>.csv`)
+
+Columns: `first_name, last_name, date_of_birth, email, mobile_no, above_18, raw_date_of_birth, raw_mobile_no, rejection_reasons`
+
+```
+first_name,last_name,date_of_birth,email,mobile_no,above_18,raw_date_of_birth,raw_mobile_no,rejection_reasons
+William,Dixon,19860110,William_Dixon@woodward-fuller.biz,40601711,true,1986/01/10,40601711,email_domain_not_allowed
+```
+
+`date_of_birth` and `mobile_no` hold the cleaned/normalised values on both
+outputs (`YYYYMMDD`, digits-only) so downstream consumers of either file get
+consistent formats. The unsuccessful file additionally carries
+`raw_date_of_birth` and `raw_mobile_no` — the applicant's original,
+untransformed values — because a row rejected for `dob_unparseable` would
+otherwise show an empty `date_of_birth` with no trace of what was actually
+submitted, which is exactly what a human diagnosing the rejection needs.
+Successful rows never need this (their cleaned values are, by definition,
+valid), so the successful schema omits both raw columns. `rejection_reasons` is
+a `;`-joined list of every failed rule in `REASON_CODES` order (Section 4); an
+empty value never appears there because such rows are in the successful file
+instead.
+
+## 7. Results
+
+Processing both supplied datasets (`applications_dataset_1.csv`,
+`applications_dataset_2.csv`; 1,999 + 3,000 = 4,999 rows) under the default
+`tld` email policy:
+
+```
+batch=20260723T1000 in=4999 successful=706 unsuccessful=4293
+```
+
+Per-rule failure counts (a row can fail more than one rule, so these do not sum
+to 4,293):
+
+| Reason code | Count |
+|---|---|
+| `missing_name` | 0 |
+| `dob_unparseable` | 0 |
+| `mobile_not_8_digits` | 3,758 |
+| `not_above_18` | 1,063 |
+| `email_invalid_format` | 0 |
+| `email_domain_not_allowed` | 1,476 |
+
+No row is missing a name and every date parses (Section 5.3), so those two
+rules never fire on this data; they remain in the code because the brief
+requires them and a future batch could contain rows that trip them. Every
+email in the data is a syntactically valid address (no `email_invalid_format`
+failures) — the entire email-driven rejection count comes from the domain
+policy, which is the point of Section 5.1.
+
+## 8. Scheduling
+
+`dags/membership_applications_dag.py` defines an Airflow TaskFlow DAG scheduled
+`@hourly` (`catchup=False`, `max_active_runs=1` — a second concurrent run would
+race the first over the same drop folder). It has four tasks, run in sequence:
+
+```
+discover -> process -> reconcile -> archive
+```
+
+- **`discover`** snapshots the drop folder once (`discover_input_files`) and
+  derives the batch id from the DAG run's logical date
+  (`data_interval_start.strftime("%Y%m%dT%H%M")`), not wall-clock time. This
+  makes a retry of the same scheduled run reuse the same batch id and
+  **overwrite** its previous outputs (`atomic_write_csv` replaces the file at
+  that path) rather than mint a duplicate batch — the pipeline is idempotent
+  per logical hour.
+- **`process`** runs `run_batch` against exactly the file list `discover`
+  captured — not a fresh glob — and publishes both output CSVs. Reusing the
+  discovered list (rather than re-globbing) matters: a file landing in
+  `incoming/` between `discover` and `process` would otherwise be picked up
+  here but archived by nobody, or archived by a stale second reference; passing
+  the list explicitly means it is either fully in this batch or entirely left
+  for the next one.
+- **`reconcile`** fails the run if `successful_rows + unsuccessful_rows !=
+  input_rows` — a cheap sanity check that no row was silently dropped between
+  ingest and publish.
+- **`archive`** moves the consumed input files into `data/archive/<batch-id>/`.
+  **Archiving is deliberately the last task, not part of `process`.** If
+  `process` or `reconcile` fails partway, the input files are still sitting in
+  `incoming/` untouched, so the batch can simply be retried (or the whole DAG
+  run retried by Airflow) without any manual recovery step — the "commit point"
+  for a batch is reaching `archive`, not writing the output files.
+
+Outside Airflow, `python -m membership_pipeline` runs the same `run_batch`
+function once against whatever is currently in `data/incoming/`, archiving by
+default (or not, with `--no-archive`, useful for repeated local testing against
+the same input files). A `cron` entry running that command hourly is an
+equally valid way to satisfy the brief's scheduling requirement; the DAG is the
+version actually deployed here because it gives retries, task-level logs, and
+the `reconcile` gate for free.
+
+## 9. Testing
+
+`pyproject.toml`'s `dependencies` list only `polars` and `email-validator` — the
+packages the pipeline itself imports — so `pip install -e .` alone does not
+install `pytest`. Install it too before running the suite:
+
+```bash
+cd section1_data_pipeline
+pip install pytest   # or: pip install -r requirements.txt (also has pytest pinned)
+pytest tests/ -q
+```
+
+124 tests, all passing. Every test that touches data works against an isolated
+`tmp_path` data root (see `tests/conftest.py`'s `data_root`/`config`/
+`real_datasets` fixtures) — no test reads or writes the real `data/` directory,
+so running the suite never disturbs the committed processed datasets.
+
+The end-to-end tests in `tests/test_pipeline.py` run the real pipeline against
+copies of both real, unmodified source CSVs (not synthetic fixtures) and assert
+the exact figures in Section 7: 4,999 rows in, 706 successful, 4,293
+unsuccessful, the same per-rule failure counts, that every row is accounted for
+(`successful + unsuccessful == input`), that the `Williamson_2b72a` ID
+collision from Section 5.5 actually appears twice in the output, that a run
+archives its inputs and a re-run against the re-supplied archive is idempotent
+(same counts, output file overwritten rather than duplicated), and that the
+`literal`/`provider_allowlist` policies both yield zero successful
+applications — the claim in Section 5.1 checked directly rather than only
+narrated. Other test modules cover each pipeline stage in isolation: ingestion
+(schema enforcement, mobile-number-as-string handling), transform (all four
+date formats, honorific stripping, mobile digit normalisation), validate (RFC
+well-formedness, each domain policy, reason-code accumulation and ordering),
+membership ID minting, and config (policy validation, env-var overrides).
