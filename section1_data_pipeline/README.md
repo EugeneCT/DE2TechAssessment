@@ -78,15 +78,22 @@ bypass the already-processed check (Section 8) for operational recovery.
 
 ```bash
 cd section1_data_pipeline
-echo "AIRFLOW_UID=$(id -u)" > .env
+cp .env.example .env
+sed -i "s/^AIRFLOW_UID=.*/AIRFLOW_UID=$(id -u)/" .env
 docker compose up -d
 ```
 
-Create `.env` first. Every Airflow service in `docker-compose.yaml` runs as
+Create `.env` first from the committed example. It lists all three local settings:
+`AIRFLOW_UID`, `AIRFLOW_ADMIN_USERNAME`, and `AIRFLOW_ADMIN_PASSWORD`. The example
+login is `admin` / `admin`; change both credential values in `.env` before starting
+the stack if desired. These are development-only credentials.
+
+Every Airflow service in `docker-compose.yaml` runs as
 `${AIRFLOW_UID:-50000}:0`, and the bind-mounted `./logs` and `./data` directories
-are owned by the host user, not uid 50000. `.env.example` documents the variable;
-`.env` itself is git-ignored because the value is host-specific (`id -u`
-differs per machine). Skipping this step no longer breaks the stack —
+are owned by the host user, not uid 50000. `.env.example` documents the variables;
+`.env` itself is git-ignored because the UID is host-specific (`id -u`
+differs per machine) and local credentials must not be committed. Skipping this
+step no longer breaks the stack —
 `airflow-init` runs as root and `chown -R`s both directories before anything
 else touches them — but without `.env` it chowns to the default uid 50000, and
 files Airflow subsequently writes into the bind mounts end up owned by uid 50000
@@ -108,8 +115,9 @@ docker compose exec airflow-scheduler airflow dags list-import-errors
 ```
 
 Wait until this reports no import errors, then open `http://localhost:8080`
-(login `admin` / `admin`). The `membership_applications` DAG runs hourly; trigger
-it manually from the UI to process whatever is in `data/incoming/` immediately.
+and log in with the `AIRFLOW_ADMIN_USERNAME` and `AIRFLOW_ADMIN_PASSWORD` values
+listed in `.env`. The `membership_applications` DAG runs hourly; trigger it manually
+from the UI to process whatever is in `data/incoming/` immediately.
 
 ## 3. Repository layout
 
@@ -137,7 +145,7 @@ section1_data_pipeline/
 ├── docker-compose.yaml   # postgres + airflow-init/webserver/scheduler for the DAG
 ├── Dockerfile.test       # reproducible Python 3.14 image for the pytest suite
 ├── Dockerfile.test.dockerignore  # limits its root build context to tests, source, and input CSVs
-├── .env.example          # documents AIRFLOW_UID; copy to .env with your own id -u
+├── .env.example          # local UID and Airflow web-login variables; copy to .env
 ├── pyproject.toml        # package metadata, pinned deps, pytest config
 └── requirements.txt      # same pinned deps for tools that read this file directly
 ```
@@ -179,15 +187,11 @@ than only the first failure.
 
 ### 5.1 The email rule (the central judgment call)
 
-The brief says a valid email "ends with `@emailprovider.com` or
-`@emailprovider.net`". Taken completely literally, that string never occurs:
-**zero of the 3,351 distinct source domains across all 4,999 applicants is
-literally `emailprovider.com` or `emailprovider.net`.** Reading it more
-charitably — "a real, well-known email provider" — fares no better: none of
-those 3,351 domains belongs to a consumer webmail provider either. Both literal
-readings of the brief reject every single application, which cannot be the
-intent of a task whose next paragraph asks for the successful applications to
-be split out and used downstream.
+The brief uses `emailprovider` as a generic provider label. The supplied data
+contains 3,351 distinct, generated surname domains and none belongs to a
+consumer webmail provider. A provider-only allowlist would therefore reject
+every application, which cannot support the downstream successful-applications
+flow requested by the task.
 
 The pipeline treats `emailprovider` as a placeholder for "the applicant's email
 provider" and validates in two independent stages:
@@ -197,12 +201,11 @@ provider" and validates in two independent stages:
    syntax and IDNA-encodability, not whether the domain actually exists or
    accepts mail.
 2. **A domain-acceptability policy** (`domain_allowed_expr`), which is
-   configurable via the `EMAIL_DOMAIN_POLICY` environment variable so the
-   rejected readings stay runnable and checkable rather than merely asserted:
+   configurable via the `EMAIL_DOMAIN_POLICY` environment variable. Exactly two
+   values are supported:
 
 | Policy | Rule | Successful applications |
 |---|---|---|
-| `literal` | Domain is exactly `emailprovider.com` or `emailprovider.net` | 0 |
 | `provider_allowlist` | Domain is in a fixed list of consumer providers (gmail.com, outlook.com, icloud.com, ...) | 0 |
 | **`tld` (default)** | Domain ends in `.com` or `.net` | **706** |
 
@@ -210,21 +213,18 @@ Reproduce these by running (from `section1_data_pipeline/`, with both raw
 datasets copied into `data/incoming/`):
 
 ```bash
-EMAIL_DOMAIN_POLICY=literal ./.venv/bin/python -m membership_pipeline --batch-id policy_literal --no-archive --ignore-ledger
 EMAIL_DOMAIN_POLICY=provider_allowlist ./.venv/bin/python -m membership_pipeline --batch-id policy_provider_allowlist --no-archive --ignore-ledger
 ./.venv/bin/python -m membership_pipeline --batch-id policy_tld --no-archive --ignore-ledger   # tld is the default
 ```
 
 `--ignore-ledger` is required here because each command reprocesses the same
 files under a *different* batch id -- without it, the already-processed
-ledger (Section 8) would treat runs 2 and 3 as duplicate drops of run 1's
-files and skip them, publishing nothing.
+ledger (Section 8) would treat run 2 as a duplicate drop of run 1's files and
+skip it, publishing nothing.
 
 `tld` is the default because it is the only policy that accepts anyone in the
-supplied data, and it is the closest structural match to the brief's own
-`.com`/`.net` wording — it keeps the two TLDs named in the brief as the
-acceptance criterion, just applied to the applicant's real domain instead of a
-literal placeholder string.
+supplied data and it keeps the two TLDs named in the brief as the acceptance
+criterion for the applicant's domain.
 
 `load_config()` honours a second environment variable alongside
 `EMAIL_DOMAIN_POLICY`: **`PIPELINE_DATA_ROOT`**, which overrides where the
@@ -460,7 +460,7 @@ pip install pytest   # or: pip install -r requirements.txt (also has pytest pinn
 pytest tests/ -q
 ```
 
-149 tests, all passing. Every test that touches data works against an isolated
+144 tests, all passing. Every test that touches data works against an isolated
 `tmp_path` data root (see `tests/conftest.py`'s `data_root`/`config`/
 `real_datasets` fixtures) — no test reads or writes the real `data/` directory,
 so running the suite never disturbs the committed processed datasets.
@@ -484,9 +484,9 @@ unsuccessful, the same per-rule failure counts, that every row is accounted for
 collision from Section 5.5 actually appears twice in the output, that a run
 archives its inputs and a re-run against the re-supplied archive is idempotent
 (same counts, output file overwritten rather than duplicated), and that the
-`literal`/`provider_allowlist` policies both yield zero successful
-applications — the claim in Section 5.1 checked directly rather than only
-narrated. Other test modules cover each pipeline stage in isolation: ingestion
+`provider_allowlist` policy yields zero successful applications — the claim
+in Section 5.1 checked directly rather than only narrated. Other test modules
+cover each pipeline stage in isolation: ingestion
 (schema enforcement, mobile-number-as-string handling), transform (all four
 date formats, honorific stripping, mobile digit normalisation), validate (RFC
 well-formedness, each domain policy, reason-code accumulation and ordering),
