@@ -1,0 +1,30 @@
+# Copy to terraform.tfvars and fill in real values before ever running `terraform plan` /
+# `apply` against a real project. terraform.tfvars is gitignored — never commit it once it holds
+# real identifiers.
+#
+# This file alone is not enough to apply: see terraform/README.md "What a real deployment would
+# additionally need" for the backend bucket, project, billing and API-enablement steps this
+# configuration assumes are already done.
+
+project_id = "your-gcp-project-id"
+region     = "asia-southeast1"
+environment = "prod"
+
+# Container images, by digest, once they exist in Artifact Registry (README.md §8: never deploy
+# by mutable tag).
+upload_api_image      = "asia-southeast1-docker.pkg.dev/your-gcp-project-id/image-platform/upload-api@sha256:REPLACE_ME"
+image_processor_image = "asia-southeast1-docker.pkg.dev/your-gcp-project-id/image-platform/image-processor@sha256:REPLACE_ME"
+
+# Real Google Groups from the company's identity provider — never individual users
+# (README.md §5).
+analysts_group_email           = "image-platform-analysts@your-company.com"
+platform_engineers_group_email = "image-platform-engineers@your-company.com"
+on_call_group_email            = "image-platform-oncall@your-company.com"
+
+# "owner/repo" allowed to federate through Workload Identity.
+github_actions_repo = "your-org/your-repo"
+
+# VPC Service Controls requires an existing org-level Access Context Manager policy
+# (see network.tf's comment on why this isn't created here).
+enable_vpc_service_controls      = false
+access_context_manager_policy_id = null
