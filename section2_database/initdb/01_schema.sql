@@ -118,15 +118,27 @@ CREATE TABLE transaction_items (
 
 -- ---------------------------------------------------------------------------
 -- v_transaction_totals
--- The brief lists "Total items price" and "Total items weight" as attributes of a
--- transaction (assumptions.md S2.5). They are derived here, not stored on
--- transactions, so a header total can never drift from its own line items.
--- A transaction with no line items yet still appears, with zero totals.
+-- The brief states a transaction contains: Membership ID, Items bought, Total
+-- items price, Total items weight. This view is where all four are visible at
+-- once, so it is the object that answers the brief's description of a
+-- transaction:
+--   Membership ID       -> membership_id (joined from members)
+--   Items bought        -> line_count and total_units
+--   Total items price   -> total_items_price
+--   Total items weight  -> total_items_weight_kg
+--
+-- The totals are derived, not stored on transactions (assumptions.md S2.5), so a
+-- header total can never drift from its own line items. membership_id is joined
+-- rather than stored on transactions because it is NOT unique (A6) -- the foreign
+-- key is member_id, and this view resolves it back to the business ID a reader of
+-- the brief would expect to see. A transaction with no line items still appears,
+-- with zero totals.
 -- ---------------------------------------------------------------------------
 CREATE VIEW v_transaction_totals AS
 SELECT
     t.transaction_id,
     t.member_id,
+    m.membership_id,
     t.status,
     t.transacted_at,
     COALESCE(SUM(ti.line_price), 0)::NUMERIC(14, 2)      AS total_items_price,
@@ -134,8 +146,9 @@ SELECT
     COUNT(ti.transaction_item_id)                        AS line_count,
     COALESCE(SUM(ti.quantity), 0)                        AS total_units
 FROM transactions t
+JOIN members m ON m.member_id = t.member_id
 LEFT JOIN transaction_items ti ON ti.transaction_id = t.transaction_id
-GROUP BY t.transaction_id, t.member_id, t.status, t.transacted_at;
+GROUP BY t.transaction_id, t.member_id, m.membership_id, t.status, t.transacted_at;
 
 -- ---------------------------------------------------------------------------
 -- Indexes
