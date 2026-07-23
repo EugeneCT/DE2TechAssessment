@@ -16,7 +16,7 @@ x-airflow-common: &airflow-common
     PYTHONPATH: /opt/airflow/src
     PIPELINE_DATA_ROOT: /opt/airflow/data
     EMAIL_DOMAIN_POLICY: tld
-    _PIP_ADDITIONAL_REQUIREMENTS: polars==1.43.0 email-validator==2.3.0
+    _PIP_ADDITIONAL_REQUIREMENTS: polars==1.43.0 email-validator==2.3.0 nameparser==1.4.0
   volumes:
     - ./dags:/opt/airflow/dags
     - ./src:/opt/airflow/src
