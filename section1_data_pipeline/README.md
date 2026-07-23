@@ -31,8 +31,28 @@ cd section1_data_pipeline
 python -m venv .venv
 source .venv/bin/activate
 pip install -e .
+cp ../applications_dataset_1.csv ../applications_dataset_2.csv data/incoming/
 python -m membership_pipeline
 ```
+
+The two root-level CSVs are the immutable raw inputs for this whole take-home —
+**copy them into `data/incoming/`, never move them.** (`run_batch` archives
+whatever it finds in `data/incoming/` after a run, so if the root copies were
+moved instead of copied there would be nothing left at the repo root.) Skip
+this step and `python -m membership_pipeline` still runs, but against an empty
+drop folder — the pipeline is not broken, there is simply nothing to process
+yet.
+
+A successful run against both datasets prints one line to stdout:
+
+```
+batch=<current-UTC-hour> in=4999 successful=706 unsuccessful=4293
+```
+
+(`batch` is the current UTC hour by default, e.g. `20260723T1000` — see
+`--batch-id` below.) It also writes `data/successful/successful_<batch-id>.csv`
+and `data/unsuccessful/unsuccessful_<batch-id>.csv`, and moves the two input
+files into `data/archive/<batch-id>/`.
 
 **The editable install (`pip install -e .`) is required, not optional.**
 `pyproject.toml` sets `pythonpath = ["src"]` under `[tool.pytest.ini_options]` —
@@ -122,9 +142,11 @@ that only sequences calls into it.
 
 ## 4. Success criteria
 
-An application is successful only if all four hold. Each has a reason code
-recorded in `rejection_reasons` when it fails (order below is the order the
-codes are evaluated and appear in the output):
+The brief specifies four rules for success: a non-empty name, an 8-digit
+mobile number, being over 18, and a valid email. This implementation evaluates
+those four rules as the **six** reason codes below, recorded in
+`rejection_reasons` when a rule fails (order below is the order the codes are
+evaluated and appear in the output):
 
 | # | Rule | Reason code when it fails |
 |---|------|---------------------------|
@@ -135,10 +157,16 @@ codes are evaluated and appear in the output):
 | 5 | `email` is RFC-5322/IDNA well-formed | `email_invalid_format` |
 | 6 | The email's domain satisfies the configured domain policy (default: ends in `.com` or `.net`) | `email_domain_not_allowed` |
 
-(The brief lists four rules; the email rule splits into two independently
-checkable conditions — see Section 5.) A row can fail more than one rule; every
-failed code is recorded, joined with `;`, so downstream engineers see the full
-picture rather than only the first failure.
+Two of these six do not map one-for-one onto the brief's four. Rows 5 and 6
+are the brief's single email rule, split into two independently checkable
+conditions (RFC well-formedness and domain policy — see Section 5.1). Row 2,
+`dob_unparseable`, is not one of the brief's four rules at all — it is an
+implicit prerequisite for evaluating rule 4: a `date_of_birth` that does not
+parse under any recognised format cannot be shown to be over 18, so an
+unparseable birthday fails `dob_unparseable` and `not_above_18` together (see
+Section 5.3). A row can fail more than one rule; every failed code is
+recorded, joined with `;`, so downstream engineers see the full picture rather
+than only the first failure.
 
 ## 5. Assumptions and judgment calls
 
@@ -185,6 +213,15 @@ supplied data, and it is the closest structural match to the brief's own
 `.com`/`.net` wording — it keeps the two TLDs named in the brief as the
 acceptance criterion, just applied to the applicant's real domain instead of a
 literal placeholder string.
+
+`load_config()` honours a second environment variable alongside
+`EMAIL_DOMAIN_POLICY`: **`PIPELINE_DATA_ROOT`**, which overrides where the
+pipeline looks for `incoming/`, `successful/`, `unsuccessful/`, and
+`archive/` (defaults to the package-relative `data/` directory shown in
+Section 3). `docker-compose.yaml` sets it to `/opt/airflow/data` so the
+Airflow containers read and write the same bind-mounted `./data` this repo's
+CLI uses locally; it is not normally needed for local CLI runs, which use the
+default.
 
 **MX/deliverability checking was deliberately rejected.** `email-validator`
 supports `check_deliverability=True`, which performs a live DNS MX lookup per
@@ -367,6 +404,15 @@ the same input files). A `cron` entry running that command hourly is an
 equally valid way to satisfy the brief's scheduling requirement; the DAG is the
 version actually deployed here because it gives retries, task-level logs, and
 the `reconcile` gate for free.
+
+**A zero-byte `.csv` in the drop folder aborts the whole batch.** `read_applications`
+delegates to `pl.read_csv`, which raises `polars.exceptions.NoDataError` on a
+completely empty file; `run_batch` does not catch it, so the batch fails before
+any output is written. This is consistent with the rest of this section: the
+input files are untouched (this happens before `archive`, and `process` in the
+DAG hasn't reached the archive step either), so no data is lost and the batch
+can be retried once the empty file is fixed or removed — but an operator
+should expect a loud failure, not a silent skip of that one file.
 
 ## 9. Testing
 
