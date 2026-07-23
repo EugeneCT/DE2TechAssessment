@@ -153,6 +153,16 @@ expect_failure \
     "UPDATE transactions SET status = 'cancelled' WHERE transaction_id = 2;"
 
 expect_failure \
+    "Analytics INSERTs into transactions (read-only, no writes)" \
+    analytics_svc analytics_svc_dev_only \
+    "INSERT INTO transactions (member_id) VALUES (1);"
+
+expect_failure \
+    "Analytics DELETEs from transactions (read-only, no writes)" \
+    analytics_svc analytics_svc_dev_only \
+    "DELETE FROM transactions WHERE transaction_id = 2;"
+
+expect_failure \
     "Analytics UPDATEs the membership-status view" \
     analytics_svc analytics_svc_dev_only \
     "UPDATE v_member_profile SET status = 'inactive' WHERE member_id = 1;"

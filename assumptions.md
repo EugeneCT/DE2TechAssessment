@@ -23,7 +23,9 @@ code does. *Evidence* is why. *If wrong* is the honest consequence. *Verify* rep
 | [A10](#a10--nameless-rows-are-routed-not-discarded) | Nameless rows are routed, not discarded | Decided |
 | [A11](#a11--scheduling-and-batch-size) | Scheduling and batch size | Decided |
 | [A12](#a12--how-files-are-picked-up-and-what-we-assume-about-their-names) | How files are picked up; no naming convention assumed | Decided — completeness assumed, dedup closed |
-| [S2](#section-2--proposed-not-yet-built) | Section 2 schema | **Proposed — awaiting your confirmation** |
+| [S2](#section-2--as-built) | Section 2 schema | Decided — as built and verified |
+| [S3.D1](#design-1--database-access-strategy) | Section 3, Design 1 — database access strategy | Decided — roles applied and proven against a running database |
+| [S3.D2](#design-2--cloud-architecture) | Section 3, Design 2 — cloud architecture | Decided — Terraform validated, never applied |
 
 Baseline this document is written against: **4,999 input rows → 706 successful, 4,293 unsuccessful.**
 
@@ -531,7 +533,7 @@ audit table. Recorded here so the omissions are legibly deliberate rather than o
 
 ## Section 3 — as built
 
-**Delivered.** Design 1's roles are applied to the running database and proven — 21 of 21 cases
+**Delivered.** Design 1's roles are applied to the running database and proven — 23 of 23 cases
 behave as designed, with every forbidden operation's real Postgres error captured. Design 2 ships
 a draw.io diagram, rendered PNGs, a Mermaid version that renders inline on GitHub, a detailed
 written design, and Terraform that is **validated but never applied** (53 resources; `fmt`, `init`
@@ -568,9 +570,9 @@ and `validate` all pass, `apply` is impossible without a GCP project).
 | Assumption | Detail |
 |---|---|
 | Python | 3.14.3 |
-| Pinned dependencies | `polars==1.43.0`, `email-validator==2.3.0` |
+| Pinned dependencies | `polars==1.43.0`, `email-validator==2.3.0`, `nameparser==1.4.0` |
 | Package must be installed editable | `pip install -e .`; `pythonpath` in `pyproject.toml` serves pytest only |
-| Docker | Required for Airflow and, later, PostgreSQL |
+| Docker | Required for Airflow and PostgreSQL |
 | Raw datasets are immutable | The two root CSVs are copied into the drop folder, never moved or edited |
 
 ---

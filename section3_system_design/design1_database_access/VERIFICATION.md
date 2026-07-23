@@ -29,7 +29,7 @@ including while `04_roles.sql` ran (visible directly: `CREATE ROLE` ×3, `REVOKE
 
 ```
 Section 3 / Design 1 -- access strategy verification
-Container: section2_database-db-1   Database: sales   2026-07-23T08:46:15Z
+Container: section2_database-db-1   Database: sales   2026-07-23T09:42:37Z
 
 ----------------------------------------------------------------------
 == Logistics -- permitted ==
@@ -59,6 +59,10 @@ Container: section2_database-db-1   Database: sales   2026-07-23T08:46:15Z
 == Analytics -- forbidden ==
 ----------------------------------------------------------------------
 [PASS] Analytics UPDATEs a transaction (should not update any table) -- correctly denied
+         ERROR:  permission denied for table transactions
+[PASS] Analytics INSERTs into transactions (read-only, no writes) -- correctly denied
+         ERROR:  permission denied for table transactions
+[PASS] Analytics DELETEs from transactions (read-only, no writes) -- correctly denied
          ERROR:  permission denied for table transactions
 [PASS] Analytics UPDATEs the membership-status view -- correctly denied
          ERROR:  permission denied for view v_member_profile
@@ -96,11 +100,17 @@ Container: section2_database-db-1   Database: sales   2026-07-23T08:46:15Z
 ----------------------------------------------------------------------
 == Summary ==
 ----------------------------------------------------------------------
-PASS: 21   FAIL: 0
+PASS: 23   FAIL: 0
 All cases behaved as designed.
 ```
 
 `echo $?` immediately after the run: `0`.
+
+Two cases were added after the first capture of this output: Analytics `INSERT` and `DELETE`
+against `transactions`, both denied. The brief says Analytics "should not be able to perform
+updates on any tables"; the original script proved `UPDATE` denied but left `INSERT`/`DELETE`
+unproved by the script (the underlying grants had already been checked manually and confirmed
+absent). 21 cases became 23.
 
 ## Reading the two non-obvious lines
 

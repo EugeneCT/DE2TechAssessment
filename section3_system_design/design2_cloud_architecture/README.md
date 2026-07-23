@@ -5,8 +5,8 @@ upload API and a company-run Kafka stream), hosted processing code, a 7-day arch
 itself, and a BI resource for analysts.
 
 This is a design document. Nothing here has been deployed — there is no GCP project or
-credential in this environment, and the accompanying Terraform is a separate deliverable that
-will be validated offline and never applied (assumptions.md S3.13). Every claim below is a
+credential in this environment, and the accompanying Terraform (`terraform/`) has been
+validated offline and never applied (assumptions.md S3.13). Every claim below is a
 design claim, not an observation of a running system, and the document says so wherever it
 matters.
 
@@ -18,6 +18,7 @@ matters.
 | [`architecture.md`](architecture.md) | The same architecture in Mermaid (renders inline on GitHub) plus the component-by-component walkthrough of the flow |
 | [`architecture-dataplane.png`](architecture-dataplane.png) | Rendered data-flow diagram |
 | [`architecture-controlplane.png`](architecture-controlplane.png) | Rendered control-plane diagram |
+| [`terraform/`](terraform/) | The design encoded as Terraform — validated (`fmt -check`, `init -backend=false`, `validate`), never applied; see `terraform/README.md` |
 | `README.md` | This file — the stakeholder concerns, the service trade-offs, the best-practice matrix, the assumptions |
 
 **On the PNGs.** They are rendered from the Mermaid source in `architecture.md` with
@@ -242,9 +243,11 @@ every pull request and `apply` on merge, authenticating through Workload Identit
 no key exists. Humans do not hold write roles in prod, which prevents most drift rather than
 detecting it; a scheduled `terraform plan` in CI reports whatever drift remains.
 
-*The Terraform itself is a separate deliverable and is not in this directory.* Per S3.13 it will
-be `init -backend=false`/`validate`/`fmt -check` clean and **never applied** — there is no GCP
-project here. This document does not imply anything has been deployed.
+*The Terraform in this directory (`terraform/`) encodes the resources described above; the
+full CI/CD flow — remote state, `plan` on every PR, `apply` on merge, Workload Identity
+Federation for CI — is the intended production setup and has not been built here.* Per S3.13
+it is `init -backend=false`/`validate`/`fmt -check` clean and **never applied** — there is no
+GCP project here. This document does not imply anything has been deployed.
 
 **The processing scripts — the asset the brief names specifically.** The engineers' existing code
 is containerised and treated as a versioned artefact, not as files on a server:
@@ -314,7 +317,7 @@ here, because a design document should be readable without a second file open:
 | S3.10 | **Claim-check: image bytes do not travel through Kafka.** The consequential departure; the literal alternative and its arithmetic are documented beside it |
 | S3.11 | **The 7-day purge is two mechanisms** — GCS lifecycle for the images, BigQuery partition expiration for the metadata |
 | S3.12 | **Uploads use signed URLs**; bytes never transit the API |
-| S3.13 | **Terraform will be validated, never applied.** No GCP project or credential exists here. Nothing in this document has been deployed |
+| S3.13 | **Terraform is validated, never applied.** No GCP project or credential exists here. Nothing in this document has been deployed |
 | S3.14 | **The diagram ships as draw.io and Mermaid**, with PNGs rendered from the Mermaid source (see the note under *Files*) |
 
 Additional assumptions specific to this document, none of which are in `assumptions.md` because

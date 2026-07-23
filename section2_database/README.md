@@ -39,16 +39,18 @@ docker run -d --name sales-db -p 5432:5432 section2-sales-db
 starts against an empty data directory — so `docker run` is what actually creates the schema
 and loads the data, not `docker build`.
 
-**Readiness takes about 6 seconds, and `pg_isready` reports ready too early to trust.**
-Measured directly: `pg_isready` (and the `docker-compose.yml` healthcheck built on it)
-succeeds against Postgres's *transient, init-only* server — the one that runs the seed
-scripts — several seconds before that server hands off to the final one. A client that
-connects at the first "ready" signal can get `FATAL: the database system is shutting down`,
-or connect successfully but see partially-seeded tables (this was reproduced directly: a query
-run right after `docker compose` reported the container `healthy` returned `0` rows from
-`transaction_items`). The signal that is actually reliable is the **second**
-`database system is ready to accept connections` line in the container logs — the entrypoint
-prints it once for the temporary init server and once for the final one:
+**`pg_isready` alone reports ready too early to trust.** The official Postgres image starts a
+*transient, init-only* server to run `docker-entrypoint-initdb.d`, and that server answers
+`pg_isready` while the seed is still loading, several seconds before it hands off to the final
+server. A client that connects at that signal can get `FATAL: the database system is shutting
+down`, or connect successfully but see partially-seeded tables — this was reproduced directly
+against the *old* healthcheck (`pg_isready` alone): a query run right after `docker compose`
+reported the container `healthy` returned `0` rows from `transaction_items`.
+
+**The `docker run` path (the Dockerfile — the primary artifact) has no healthcheck at all**, so
+for it the reliable signal is still the **second** `database system is ready to accept
+connections` line in the container logs — the entrypoint prints it once for the temporary init
+server and once for the final one:
 
 ```bash
 until [ "$(docker logs sales-db 2>&1 | grep -c 'database system is ready to accept connections')" -ge 2 ]; do
@@ -58,10 +60,22 @@ done
 
 Measured wall-clock time from `docker run` to that second log line: **~6-7 seconds** on this
 machine, confirmed by direct timing (`docker logs`-based measurement, not `pg_isready`) both
-on a cached build and a `docker build --no-cache` build. This is a real observation about the
-existing `docker-compose.yml` healthcheck's reliability, surfaced here because it affects how
-a reviewer should read "ready"; the compose file itself was left unmodified, since this task
-is documentation-only.
+on a cached build and a `docker build --no-cache` build.
+
+**The `docker-compose.yml` healthcheck was fixed, not just documented around (`554ea71`).**
+`pg_isready` alone would pass against the transient server too, so the fixed healthcheck adds a
+query against the seeded data:
+
+```yaml
+test:
+  - CMD-SHELL
+  - pg_isready -U sales_admin -d sales -q && psql -U sales_admin -d sales -tAc 'SELECT 1 FROM transaction_items LIMIT 1' | grep -q 1
+```
+
+`healthy` now cannot be reported until both the schema and the seed have completed — a client
+that trusted `pg_isready` alone would read an empty `transaction_items`. Verified: querying
+with zero delay after `docker compose` reports the container `healthy` now returns the full row
+counts (706 members, 200 items, 180,504 line items), not `0` rows (`assumptions.md` S2.22).
 
 ### Connect and run the two required queries
 
@@ -92,8 +106,8 @@ docker compose up -d
 `docker-compose.yml` wraps the same Dockerfile with a named volume and a healthcheck for
 local iteration — it is not a substitute for the Dockerfile the brief asks for, which stands
 up the same database on its own with `docker build` + `docker run` and no compose dependency.
-Per the finding above, do not treat `docker compose ps` reporting `healthy` as proof the seed
-has finished; use the log-line check.
+Per the finding above, `docker compose ps` reporting `healthy` **can** be trusted as proof the
+seed has finished — that is what the fixed healthcheck now checks.
 
 ### Teardown
 
@@ -374,9 +388,10 @@ real output unmodified.
 - **Determinism was checked independently during this task**, not just asserted: two
   independent `docker build --no-cache` runs were built and seeded in this session, and a
   content checksum over every `transaction_items` row joined to its parent transaction
-  (`member_id, transaction_id, item_id, quantity, unit_price, unit_weight_kg`) came back
-  identical across both — `ebe4ce8857ffc0ed4a2d8a2cbc3966ea`. `RESULTS.md` documents the same
-  determinism check via row counts and full query output.
+  (`transaction_item_id, member_id, transaction_id, item_id, quantity, unit_price,
+  unit_weight_kg`, ordered by `member_id, transaction_item_id` for a deterministic tiebreak —
+  see Section 8) came back identical across both — `78c25eef8ceb1b2012380e4247a8dae9`.
+  `RESULTS.md` documents the same determinism check via row counts and full query output.
 - **Row counts** (verified against the running container during this task): 40 manufacturers,
   200 items, 706 members, 60,000 transactions, 180,504 transaction line items. Transaction
   status mix: 70% completed / 15% pending / 10% cancelled / 5% refunded (41,970 completed of
@@ -415,13 +430,20 @@ docker build --no-cache -t section2-sales-db .
 docker run -d --name sales-db-verify -p 5432:5432 section2-sales-db
 # wait for the second "database system is ready to accept connections" log line (Section 2)
 docker exec -e PGPASSWORD=sales_admin_dev_only sales-db-verify psql -U sales_admin -d sales -tAc "
-SELECT md5(string_agg(t::text, '' ORDER BY member_id))
+SELECT md5(string_agg(t::text, '' ORDER BY member_id, transaction_item_id))
 FROM (
-    SELECT member_id, transaction_id, item_id, quantity, unit_price, unit_weight_kg
+    SELECT ti.transaction_item_id, member_id, transaction_id, item_id, quantity, unit_price, unit_weight_kg
     FROM transaction_items ti JOIN transactions t2 USING (transaction_id)
 ) t
 "
 ```
 
-Expected output: `ebe4ce8857ffc0ed4a2d8a2cbc3966ea` — this was obtained from two separate
-`--no-cache` builds during this task and matched both times.
+`ORDER BY member_id` alone is not enough to make this deterministic: 180,504 line items
+over 706 members average ~256 rows per `member_id` (confirmed: 180504 / 706 = 255.7), and
+Postgres does not guarantee a tiebreak order among rows that sort equal. `transaction_item_id`
+is the table's own primary key, unique across all 180,504 rows, so adding it as a second sort
+key removes every tie and makes the ordering — and therefore the checksum — deterministic by
+construction, not just by observation.
+
+Expected output: `78c25eef8ceb1b2012380e4247a8dae9` — obtained from two separate `--no-cache`
+builds during this task and matched both times.

@@ -61,7 +61,8 @@ plain `python` invocation. Run `pip install -r requirements.txt` alone and the
 test suite still passes, but `python -m membership_pipeline` — the command a
 grader runs first — fails with `ModuleNotFoundError: No module named
 'membership_pipeline'`. `pip install -e .` also pulls the pinned dependencies
-declared in `pyproject.toml` (`polars==1.43.0`, `email-validator==2.3.0`), so it
+declared in `pyproject.toml` (`polars==1.43.0`, `email-validator==2.3.0`,
+`nameparser==1.4.0`), so it
 replaces the `requirements.txt` step rather than adding to it; `requirements.txt`
 exists for tooling that reads it directly (e.g. some CI/IDE integrations) and pins
 the same versions plus `pytest`.
@@ -93,7 +94,7 @@ on the host. Removing them later may need `sudo`.
 
 **Wait for the services to actually be ready before checking the DAG.**
 `docker-compose.yaml` sets `_PIP_ADDITIONAL_REQUIREMENTS: polars==1.43.0
-email-validator==2.3.0`, which the base Airflow image installs at container
+email-validator==2.3.0 nameparser==1.4.0`, which the base Airflow image installs at container
 *startup*, not at image build time — the DAG imports `membership_pipeline`,
 which imports `polars`, so the DAG cannot load until that install finishes. A
 check run seconds after `docker compose up` can therefore report a transient
@@ -312,11 +313,12 @@ and **Bethany Williamson** are both born on the same day and both mint
 `Williamson_2b72a` — the 706 successful applications produce only **705
 distinct membership IDs**. The pipeline mints IDs exactly as specified (it does
 not invent a disambiguator the brief doesn't ask for), but this means
-`membership_id` **cannot** be used as a primary key downstream. This is a hard
-constraint on the Section 2 (Databases) schema, not yet built in this repo: the
-members table there must use a surrogate primary key (an auto-incrementing id)
-and store `membership_id` as a plain, non-unique, indexed attribute, not the
-key itself.
+`membership_id` **cannot** be used as a primary key downstream. This was a hard
+constraint on the Section 2 (Databases) schema, built at
+[`section2_database/`](../section2_database/): the `members` table there uses a
+surrogate primary key (an auto-incrementing `member_id`) and stores
+`membership_id` as a plain, non-unique, indexed attribute, not the key itself
+(confirmed there — 706 members, 705 distinct `membership_id` values).
 
 ## 6. Output contract
 
@@ -446,9 +448,9 @@ should expect a loud failure, not a silent skip of that one file.
 
 ## 9. Testing
 
-`pyproject.toml`'s `dependencies` list only `polars` and `email-validator` — the
-packages the pipeline itself imports — so `pip install -e .` alone does not
-install `pytest`. Install it too before running the suite:
+`pyproject.toml`'s `dependencies` list only `polars`, `email-validator`, and
+`nameparser` — the packages the pipeline itself imports — so `pip install -e .`
+alone does not install `pytest`. Install it too before running the suite:
 
 ```bash
 cd section1_data_pipeline

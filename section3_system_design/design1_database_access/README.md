@@ -173,4 +173,4 @@ operation that worked) is treated as the finding it would be, not massaged into 
 container isn't named `section2_database-db-1`.
 
 The captured output of the last run against a freshly built container is in
-[`VERIFICATION.md`](VERIFICATION.md): **21 cases, 21 pass, 0 fail.**
+[`VERIFICATION.md`](VERIFICATION.md): **23 cases, 23 pass, 0 fail.**
