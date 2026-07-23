@@ -1845,7 +1845,18 @@ SHARED_COLUMNS: tuple[str, ...] = (
     "above_18",
 )
 SUCCESS_COLUMNS: tuple[str, ...] = (*SHARED_COLUMNS, "membership_id")
-FAILURE_COLUMNS: tuple[str, ...] = (*SHARED_COLUMNS, "rejection_reasons")
+
+# The unsuccessful file also carries the applicant's original, untransformed values.
+# `add_derived_columns` overwrites date_of_birth and mobile_no in place, so without
+# these a row rejected as dob_unparseable would show an empty date_of_birth and no
+# trace of what the applicant actually typed -- exactly what a human diagnosing the
+# rejection needs. Successful rows never need them.
+FAILURE_COLUMNS: tuple[str, ...] = (
+    *SHARED_COLUMNS,
+    "raw_date_of_birth",
+    "raw_mobile_no",
+    "rejection_reasons",
+)
 
 
 @dataclass

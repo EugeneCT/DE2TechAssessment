@@ -144,7 +144,7 @@ diagnosable downstream.
 ## 7. Output contract
 
 Both files carry the full transformed schema. Successful adds `membership_id`; unsuccessful adds
-`rejection_reasons`.
+the applicant's original untransformed values plus `rejection_reasons`.
 
 ```
 successful_<batch>.csv
@@ -152,13 +152,22 @@ successful_<batch>.csv
   Kenneth,Williamson,19540310,Kenneth_Williamson@perez.com,36169599,true,Williamson_2b72a
 
 unsuccessful_<batch>.csv
-  first_name,last_name,date_of_birth,email,mobile_no,above_18,rejection_reasons
-  Kristen,Horn,19740910,Kristen_Horn@lin.com,737931,true,mobile_not_8_digits
-  William,Dixon,19860110,William_Dixon@woodward-fuller.biz,40601711,true,email_domain_not_allowed
+  first_name,last_name,date_of_birth,email,mobile_no,above_18,
+  raw_date_of_birth,raw_mobile_no,rejection_reasons
+  Kristen,Horn,19740910,Kristen_Horn@lin.com,737931,true,1974-09-10,737931,mobile_not_8_digits
+  William,Dixon,19860110,William_Dixon@woodward-fuller.biz,40601711,true,1986/01/10,40601711,email_domain_not_allowed
 ```
 
 `date_of_birth` is the normalised `YYYYMMDD` string. `mobile_no` is the digit-stripped value.
 Reasons accumulate — a row failing two rules reports both, semicolon-joined.
+
+**Why the unsuccessful file carries raw columns.** The transform overwrites `date_of_birth` and
+`mobile_no` in place, so a row rejected as `dob_unparseable` would otherwise show an empty
+`date_of_birth` and no record of what the applicant actually submitted — the one thing a human
+diagnosing the rejection needs. `raw_date_of_birth` and `raw_mobile_no` preserve it. The
+successful file does not carry them: a successful row's values parsed cleanly by definition. No
+row in the supplied data is affected, since all 4,999 dates parse; this matters for the future
+hourly batches the pipeline is built to ingest.
 
 ## 8. Validation rules
 
