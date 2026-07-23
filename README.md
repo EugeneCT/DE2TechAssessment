@@ -15,6 +15,9 @@ down this file; everything above that rule is a navigational index added on top 
 four deliverables — what was ambiguous, what was decided, why, and how to verify it. Read it
 alongside the section READMEs above, not instead of them.
 
+**[`docs/design/`](docs/design/)** holds the Section 1 design document written before that
+pipeline was implemented, kept as a record of the reasoning that preceded the code.
+
 ### Quickest way to verify each section
 
 Each command below is independent and assumes the repo root as the starting directory.
