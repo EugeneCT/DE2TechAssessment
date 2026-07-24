@@ -54,8 +54,16 @@ class Config:
         return self.data_root / ".processed_ledger.jsonl"
 
 
-def load_config(data_root: Path | None = None) -> Config:
-    policy = os.environ.get("EMAIL_DOMAIN_POLICY", "tld")
+def load_config(
+    data_root: Path | None = None, email_domain_policy: str | None = None
+) -> Config:
+    """Build a `Config`, taking each field from its argument or the environment.
+
+    Both fields are injectable for the same reason: a caller (a test, or a run
+    that needs a non-default policy) should not have to mutate `os.environ` to
+    override one of them while passing the other directly.
+    """
+    policy = email_domain_policy or os.environ.get("EMAIL_DOMAIN_POLICY", "tld")
     if policy not in VALID_EMAIL_POLICIES:
         raise ValueError(
             f"Unknown EMAIL_DOMAIN_POLICY {policy!r}; "

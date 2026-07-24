@@ -83,8 +83,17 @@ def load_ledger(path: Path) -> dict[str, LedgerRecord]:
     return ledger
 
 
-def append_ledger(path: Path, record: LedgerRecord) -> None:
-    """Append one JSON object as a line, creating parent directories as needed."""
+def append_ledger(path: Path, *records: LedgerRecord) -> None:
+    """Append JSON objects as lines, creating parent directories as needed.
+
+    Variadic so a batch's records are written in one open/write/close rather than
+    reopening the file per input file. That also narrows the window in which a
+    crash can leave a batch half-recorded, though it does not close it -- a torn
+    line is still possible, and `load_ledger` skips it with a warning rather than
+    failing the next run.
+    """
+    if not records:
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record) + "\n")
+        handle.writelines(json.dumps(record) + "\n" for record in records)

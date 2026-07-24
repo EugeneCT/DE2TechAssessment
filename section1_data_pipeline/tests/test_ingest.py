@@ -1,3 +1,5 @@
+import logging
+
 import polars as pl
 import pytest
 
@@ -69,3 +71,20 @@ def test_file_with_wrong_columns_is_rejected(tmp_path):
     bad.write_text("first,last\nA,B\n", encoding="utf-8")
     with pytest.raises(ValueError, match="bad.csv"):
         read_applications([bad])
+
+
+def test_unconsumed_columns_are_dropped_but_logged(tmp_path, caplog):
+    """A producer quietly adding a field should be visible in the log rather
+    than silently discarded."""
+    path = tmp_path / "extra.csv"
+    path.write_text(
+        "name,email,date_of_birth,mobile_no,loyalty_tier\n"
+        "John Smith,john@example.com,2000-01-01,12345678,gold\n",
+        encoding="utf-8",
+    )
+
+    with caplog.at_level(logging.INFO):
+        frame = read_applications([path])
+
+    assert "loyalty_tier" not in frame.columns
+    assert "loyalty_tier" in caplog.text

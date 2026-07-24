@@ -1,3 +1,4 @@
+import json
 import logging
 
 from membership_pipeline.ledger import append_ledger, file_checksum, load_ledger
@@ -114,3 +115,24 @@ def test_first_append_for_the_same_checksum_wins_on_reload(tmp_path, caplog):
     assert ledger["abc123"] == {"checksum": "abc123", "batch_id": "B1"}
     assert "B1" in caplog.text
     assert "B2" in caplog.text
+
+
+def test_append_ledger_writes_several_records_in_one_call(tmp_path):
+    """A batched write must produce exactly the file a per-record loop would."""
+    path = tmp_path / "led.jsonl"
+    append_ledger(path, {"checksum": "a"}, {"checksum": "b"}, {"checksum": "c"})
+
+    assert [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] == [
+        {"checksum": "a"},
+        {"checksum": "b"},
+        {"checksum": "c"},
+    ]
+    assert set(load_ledger(path)) == {"a", "b", "c"}
+
+
+def test_append_ledger_with_no_records_leaves_the_file_alone(tmp_path):
+    """An empty batch must not create the ledger, so a run that processed
+    nothing is indistinguishable from one that never ran."""
+    path = tmp_path / "led.jsonl"
+    append_ledger(path)
+    assert not path.exists()

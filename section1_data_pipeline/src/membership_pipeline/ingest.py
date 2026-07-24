@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from pathlib import Path
 
 import polars as pl
+
+logger = logging.getLogger(__name__)
 
 RAW_COLUMNS: tuple[str, ...] = ("name", "email", "date_of_birth", "mobile_no")
 
@@ -42,6 +45,15 @@ def read_applications(paths: Sequence[Path]) -> pl.DataFrame:
         if missing:
             raise ValueError(
                 f"{path.name} is missing required columns: {sorted(missing)}"
+            )
+        # Columns beyond the four required ones are dropped rather than carried
+        # through, but the drop is logged: a producer silently adding a field is
+        # worth noticing, and a silent discard is how that goes unnoticed.
+        extra = [c for c in frame.columns if c not in RAW_COLUMNS]
+        if extra:
+            logger.info(
+                "%s carries %d column(s) the pipeline does not consume: %s",
+                path.name, len(extra), ", ".join(sorted(extra)),
             )
         frames.append(
             frame.select(*RAW_COLUMNS).with_columns(

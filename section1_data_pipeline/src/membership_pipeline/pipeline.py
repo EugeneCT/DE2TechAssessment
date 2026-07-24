@@ -226,17 +226,19 @@ def run_batch(
             row["source_file"]: row["len"] for row in raw.group_by("source_file").len().to_dicts()
         }
         processed_at = datetime.now(UTC).isoformat()
-        for path in to_process:
-            append_ledger(
-                config.ledger_path,
+        append_ledger(
+            config.ledger_path,
+            *(
                 {
                     "checksum": checksums[path.name],
                     "filename": path.name,
                     "batch_id": batch_id,
                     "rows": rows_per_file.get(path.name, 0),
                     "processed_at": processed_at,
-                },
-            )
+                }
+                for path in to_process
+            ),
+        )
 
     if archive:
         archive_inputs(to_process, checksums, config.archive_dir, batch_id)

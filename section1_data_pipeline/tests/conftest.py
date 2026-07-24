@@ -14,7 +14,9 @@ RAW_DATASETS = (
 
 @pytest.fixture
 def data_root(tmp_path: Path) -> Path:
-    for name in ("incoming", "archive", "successful", "unsuccessful"):
+    # Every directory `Config` exposes, so a test never depends on which of them
+    # the pipeline happens to create on demand.
+    for name in ("incoming", "archive", "successful", "unsuccessful", "duplicates"):
         (tmp_path / name).mkdir()
     return tmp_path
 

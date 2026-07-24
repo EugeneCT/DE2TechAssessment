@@ -58,3 +58,18 @@ def test_load_config_uses_package_data_root_by_default(monkeypatch):
 def test_data_root_read_from_env(monkeypatch, tmp_path):
     monkeypatch.setenv("PIPELINE_DATA_ROOT", str(tmp_path / "elsewhere"))
     assert load_config().data_root == Path(tmp_path / "elsewhere")
+
+
+def test_email_policy_can_be_passed_directly_without_the_environment(
+    monkeypatch, tmp_path
+):
+    """The policy is injectable like data_root: overriding one must not require
+    mutating os.environ while the other is passed as an argument."""
+    monkeypatch.setenv("EMAIL_DOMAIN_POLICY", "tld")
+    config = load_config(data_root=tmp_path, email_domain_policy="provider_allowlist")
+    assert config.email_domain_policy == "provider_allowlist"
+
+
+def test_a_directly_passed_invalid_policy_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="Unknown EMAIL_DOMAIN_POLICY"):
+        load_config(data_root=tmp_path, email_domain_policy="nonsense")
