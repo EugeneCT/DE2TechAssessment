@@ -331,7 +331,13 @@ SELECT
 FROM windowed w
 JOIN items i ON i.item_id = w.item_id
 WHERE w.units_before IS NOT NULL AND w.units_after IS NOT NULL
-ORDER BY abs(w.new_price - w.old_price) / w.old_price DESC, w.item_id
+-- Ranked by the demand response, not the price-change magnitude: "impact on demand"
+-- means how much units moved. price_change_pct is nearly useless as a sort key here
+-- because the synthetic seed draws each reprice from a small fixed set of
+-- multipliers, so most of the 300 changes share one of only 4 distinct percentages.
+ORDER BY abs(CASE WHEN w.units_before > 0
+                  THEN 100.0 * (w.units_after - w.units_before) / w.units_before
+             END) DESC NULLS LAST, w.item_id
 LIMIT 20;
 ```
 
@@ -340,61 +346,63 @@ LIMIT 20;
 ```
  item_id |    sku    |        item_name        | old_price | new_price | price_change_pct | units_before | units_after | units_change_pct
 ---------+-----------+-------------------------+-----------+-----------+------------------+--------------+-------------+------------------
+     135 | SKU-00135 | Fable Camera 235        |    257.36 |    216.00 |            -16.1 |          171 |         285 |             66.7
+     143 | SKU-00143 | Vertex Kettle 243       |    442.43 |    498.91 |             12.8 |          158 |         261 |             65.2
+     115 | SKU-00115 | Fable Camera 215        |    351.75 |    393.96 |             12.0 |          187 |         286 |             52.9
+     182 | SKU-00182 | Nimbus Toaster 282      |     23.16 |     19.44 |            -16.1 |          188 |         286 |             52.1
+       6 | SKU-00006 | Halo Drill 106          |    178.51 |    149.82 |            -16.1 |          184 |         268 |             45.7
+      33 | SKU-00033 | Orbit Headphones 133    |    442.82 |    495.96 |             12.0 |          196 |         284 |             44.9
+       7 | SKU-00007 | Nova Hammer 107         |    381.92 |    430.68 |             12.8 |          178 |         256 |             43.8
+     163 | SKU-00163 | Vertex Kettle 263       |    118.51 |    132.73 |             12.0 |          197 |         280 |             42.1
+     143 | SKU-00143 | Vertex Kettle 243       |    470.67 |    527.15 |             12.0 |          264 |         156 |            -40.9
       91 | SKU-00091 | Cascade Jacket 191      |     16.02 |     13.44 |            -16.1 |          202 |         282 |             39.6
-      22 | SKU-00022 | Nimbus Toaster 122      |     18.26 |     15.32 |            -16.1 |          216 |         220 |              1.9
-     170 | SKU-00170 | Drift Running Shoe 270  |     31.33 |     26.29 |            -16.1 |          241 |         272 |             12.9
-      99 | SKU-00099 | Solace Office Chair 199 |     34.88 |     29.27 |            -16.1 |          225 |         227 |              0.9
-     154 | SKU-00154 | Lumen Speaker 254       |     40.24 |     33.77 |            -16.1 |          247 |         257 |              4.0
-     131 | SKU-00131 | Cascade Jacket 231      |     49.82 |     41.81 |            -16.1 |          239 |         239 |              0.0
-     102 | SKU-00102 | Nimbus Toaster 202      |     96.66 |     81.12 |            -16.1 |          205 |         217 |              5.9
-      18 | SKU-00018 | Meridian Mouse 118      |     65.50 |     54.97 |            -16.1 |          254 |         261 |              2.8
-      19 | SKU-00019 | Solace Office Chair 119 |     98.35 |     82.54 |            -16.1 |          235 |         238 |              1.3
-      35 | SKU-00035 | Fable Camera 135        |    152.10 |    127.65 |            -16.1 |          266 |         238 |            -10.5
-      54 | SKU-00054 | Lumen Speaker 154       |    131.51 |    110.37 |            -16.1 |          266 |         269 |              1.1
-     186 | SKU-00186 | Halo Drill 286          |    106.13 |     89.07 |            -16.1 |          193 |         219 |             13.5
-     126 | SKU-00126 | Halo Drill 226          |     90.33 |     75.81 |            -16.1 |          229 |         216 |             -5.7
-      58 | SKU-00058 | Meridian Mouse 158      |    135.06 |    113.35 |            -16.1 |          321 |         292 |             -9.0
-      34 | SKU-00034 | Lumen Speaker 134       |    118.08 |     99.10 |            -16.1 |          263 |         232 |            -11.8
-     147 | SKU-00147 | Nova Hammer 247         |    276.79 |    232.30 |            -16.1 |          269 |         214 |            -20.4
-      90 | SKU-00090 | Drift Running Shoe 190  |    130.65 |    109.65 |            -16.1 |          283 |         226 |            -20.1
-       2 | SKU-00002 | Nimbus Toaster 102      |     57.86 |     48.56 |            -16.1 |          216 |         215 |             -0.5
-      11 | SKU-00011 | Cascade Jacket 111      |    358.92 |    301.23 |            -16.1 |          267 |         230 |            -13.9
-     195 | SKU-00195 | Fable Camera 295        |    245.44 |    205.99 |            -16.1 |          200 |         240 |             20.0
+      41 | SKU-00041 | Aurora Blender 141      |     49.11 |     55.00 |             12.0 |          209 |         290 |             38.8
+      27 | SKU-00027 | Nova Hammer 127         |    309.34 |    348.82 |             12.8 |          196 |         271 |             38.3
+     131 | SKU-00131 | Cascade Jacket 231      |     44.48 |     49.82 |             12.0 |          193 |         264 |             36.8
+      78 | SKU-00078 | Meridian Mouse 178      |     97.00 |    108.64 |             12.0 |          191 |         261 |             36.6
+      89 | SKU-00089 | Quartz Backpack 189     |     53.14 |     59.52 |             12.0 |          186 |         253 |             36.0
+     149 | SKU-00149 | Quartz Backpack 249     |     46.52 |     52.10 |             12.0 |          169 |         229 |             35.5
+      67 | SKU-00067 | Nova Hammer 167         |     90.95 |    101.86 |             12.0 |          192 |         260 |             35.4
+     110 | SKU-00110 | Drift Running Shoe 210  |    229.67 |    257.23 |             12.0 |          314 |         206 |            -34.4
+      87 | SKU-00087 | Nova Hammer 187         |    108.46 |     91.03 |            -16.1 |          260 |         176 |            -32.3
+     139 | SKU-00139 | Solace Office Chair 239 |    186.28 |    210.06 |             12.8 |          192 |         254 |             32.3
 (20 rows)
 ```
 
-**Why every row shows the same -16.1% price change.** This is a property of the seed
-generator, checked directly rather than assumed: across all 300 bounded price changes
-in `item_prices` (500 rows - 200 items = 300 changes with a predecessor), only 4
-distinct `price_change_pct` values exist at all —
+**Ordered by demand response, not price-change magnitude.** The query originally
+ordered by `abs(price_change_pct)`. That degenerated: across all 300 bounded price
+changes in `item_prices` (500 rows - 200 items = 300 changes with a predecessor), only
+4 distinct `price_change_pct` values exist at all —
 
 ```
   pct  | count
 -------+-------
- -16.1 |   100
   12.0 |   150
-  12.7 |     1
+ -16.1 |   100
   12.8 |    49
+  12.7 |     1
 ```
 
-`ORDER BY abs(...)/old_price DESC` correctly sorts `-16.1%` (the largest-magnitude
-change) first, and since 100 of the 300 candidate rows carry it, all 20 rows the
-`LIMIT` keeps share it. This was checked for degeneracy before being accepted: none of
-the 300 candidate rows were eliminated by the query's final
-`units_before IS NOT NULL AND units_after IS NOT NULL` filter (all 300 have both
-windows populated), so the repeated value is a real feature of a seed generator that
-draws each reprice from a small fixed set of multipliers, not a bug that silently
-emptied the result set. `units_change_pct` still varies row to row (range: -20.4% to
-+39.6% here) because demand, unlike the seeded price multiplier, is not fixed by the
-generator.
+— so sorting by that magnitude put all 100 of the `-16.1%` rows at the top and the
+`LIMIT 20` kept 20 rows that all showed the identical percentage, hiding the demand
+response the query exists to show. Re-ordering by `abs(units_change_pct)` instead (the
+CASE expression is repeated rather than referencing the SELECT-list alias, because
+PostgreSQL only permits a bare alias in `ORDER BY`, not an alias inside an expression
+— confirmed directly: `SELECT 1 AS foo ORDER BY abs(foo)` raises `column "foo" does
+not exist`) surfaces the price changes that actually moved demand. The 20 rows above
+span three of the four price-change percentages (-16.1%, 12.0%, 12.8%) and a
+`units_change_pct` range of **-40.9% to +66.7%**, with no two rows sharing a
+demand-change value.
 
-**Reading a row.** Item 91 (`Cascade Jacket 191`) was cut 16.1% (16.02 → 13.44) and
-units sold in the following 90 days rose 39.6% (202 → 282) — the largest demand
-response of the 20 shown. Item 147 (`Nova Hammer 247`) also saw the same -16.1% cut
-but units *fell* 20.4% (269 → 214) — a reminder that this is descriptive, not causal:
-nothing here controls for other items' price changes, seasonality, or the fact that
-a synthetic seed's demand draws are not modelled as a function of price at all, so a
-negative correlation here carries no more evidential weight than a positive one.
+**Reading a row.** Item 135 (`Fable Camera 235`) was cut 16.1% (257.36 → 216.00) and
+units sold in the following 90 days rose 66.7% (171 → 285) — the largest demand
+response of the 20 shown. Item 143 (`Vertex Kettle 243`) appears twice, at two
+different points in its price history: a 12.8% rise (442.43 → 498.91) paired with a
++65.2% demand response, and a separate 12.0% rise (470.67 → 527.15) paired with a
+-40.9% response — a reminder that this is descriptive, not causal: nothing here
+controls for other items' price changes, seasonality, or the fact that a synthetic
+seed's demand draws are not modelled as a function of price at all, so neither
+pairing carries any evidential weight for or against a price-demand relationship.
 
 ---
 

@@ -54,5 +54,11 @@ SELECT
 FROM windowed w
 JOIN items i ON i.item_id = w.item_id
 WHERE w.units_before IS NOT NULL AND w.units_after IS NOT NULL
-ORDER BY abs(w.new_price - w.old_price) / w.old_price DESC, w.item_id
+-- Ranked by the demand response, not the price-change magnitude: "impact on demand"
+-- means how much units moved. price_change_pct is nearly useless as a sort key here
+-- because the synthetic seed draws each reprice from a small fixed set of
+-- multipliers, so most of the 300 changes share one of only 4 distinct percentages.
+ORDER BY abs(CASE WHEN w.units_before > 0
+                  THEN 100.0 * (w.units_after - w.units_before) / w.units_before
+             END) DESC NULLS LAST, w.item_id
 LIMIT 20;
