@@ -18,7 +18,10 @@
 - Money stays `NUMERIC(12,2)`. Never float. (`assumptions.md` S2.7)
 - Numbers written into any `.md` must come from a live run, not from this plan's examples.
 - Do not `git add` `CLAUDE.md`. Do not create `docs/superpowers/`.
-- Commits: conventional-commit prefixes, matching the existing history (`feat:`, `fix:`, `docs:`, `chore:`).
+- Commits: conventional-commit prefixes, matching the existing history (`feat:`, `fix:`, `docs:`, `chore:`). Write the message to a file and use `git commit -F` — these messages contain characters that break inline shell quoting.
+- **Stage explicit paths only.** Never `git add -A` or `git commit -a`: the working tree carries the user's concurrent, unrelated edits to `assumptions.md` and `section3_system_design/design2_cloud_architecture/`. Do not touch, stage, revert, or comment on those files.
+- `.github/workflows/tests.yml` runs both pytest suites on push. Any change to the Section 3 access suite must keep that workflow's invocation valid.
+- The Section 3 access proof is a **containerized pytest suite** (`design1_database_access/tests/test_access.py`), not the `verify_access.sh` that earlier revisions of this plan referenced. That script was deleted on `main` in commit `1215a1d`.
 - The container name used throughout is `section2_database-db-1`; DB `sales`; owner `sales_admin` / `sales_admin_dev_only`.
 
 **Full rebuild command** (used in nearly every task — the seed only runs on an empty `$PGDATA`):
@@ -45,7 +48,7 @@ psql_admin() { docker exec -e PGPASSWORD=sales_admin_dev_only section2_database-
 | `section2_database/initdb/01_schema.sql` | DDL: drop `items.cost`, add `item_prices`, add `v_items_current` | 2, 3 |
 | `section2_database/initdb/03_seed_sales.sql` | Stream-preserving generation of items, prices, and priced line items | 3 |
 | `section2_database/initdb/04_roles.sql` | Grants on the new table and view; fix the now-stale comment at `:159` | 5 |
-| `section3_system_design/design1_database_access/verify_access.sh` | 23 → 34 access cases | 6 |
+| `section3_system_design/design1_database_access/tests/test_access.py` | New access cases for `item_prices` and `v_items_current` | 6 |
 | `section2_database/queries/03_price_change_impact.sql` | New: the query only `item_prices` can answer | 7 |
 | `section2_database/queries/RESULTS.md` | Re-measured query 1 output | 7 |
 | `section2_database/docs/er-diagram.md` | New entity and relationship | 8 |
@@ -521,7 +524,9 @@ Expected exactly: `items|200`, `item_prices|500`, `transactions|60000`, `txn_ite
 
 - [ ] **Step 2: Stream preservation against the pre-change build (gate 6.1)**
 
-The baseline is the Task 2 commit — additive schema, original seed. After Task 3 that is `HEAD~1`.
+The baseline is the Task 2 commit — additive schema, original seed. That is **`4c6a7df`**. Use the
+SHA, not `HEAD~1`: Task 3 may land as more than one commit, and the branch was rebased onto `main`
+on 2026-07-24, so relative refs are unreliable here.
 
 **The two databases must be run sequentially, not side by side.** Both compose projects publish
 5432 on the host, so bringing the baseline up while the current one is running fails with a port
@@ -550,7 +555,7 @@ identical and the command above works unchanged:
 
 ```bash
 cd /home/xear/govtech_de_tha
-git worktree add "$SCRATCH/baseline" HEAD~1
+git worktree add "$SCRATCH/baseline" 4c6a7df
 cd "$SCRATCH/baseline/section2_database" && docker compose up -d --build
 # wait for the second readiness line
 docker exec -i -e PGPASSWORD=sales_admin_dev_only section2_database-db-1 \
@@ -664,7 +669,7 @@ GRANT SELECT ON v_items_current TO analytics_role;
 -- v_items_current, which would otherwise expose it. item_prices is created in
 -- 01_schema.sql, before this file runs, so it is not a "future" table and the
 -- ALTER DEFAULT PRIVILEGES below does not reach it; the omission here is what
--- makes the denial real, and verify_access.sh proves it.
+-- makes the denial real, and tests/test_access.py proves it.
 ```
 
 - [ ] **Step 3: Rebuild and spot-check**
@@ -701,16 +706,40 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 
 ---
 
-## Task 6: Extend the access proof to 34 cases
+## Task 6: Extend the access proof to cover price history
+
+> **Rewritten 2026-07-24.** This task originally targeted `verify_access.sh`. That file was
+> deleted on `main` (commit `1215a1d`) and replaced by a containerized pytest suite. The bash in
+> the superseded Step 1 below is retained **only** as the specification of *which* cases to prove
+> and *what SQL* proves them — every statement in it is still correct. Translate it into the
+> suite's idiom; do not recreate the shell script.
 
 **Files:**
-- Modify: `section3_system_design/design1_database_access/verify_access.sh`
+- Modify: `section3_system_design/design1_database_access/tests/test_access.py`
 
 **Interfaces:**
-- Consumes: grants from Task 5. Uses existing helpers `section`, `expect_success`, `expect_failure`, `admin_sql` (defined at lines 31–85; do not redefine them).
-- Produces: a run reporting `PASS: 34  FAIL: 0`.
+- Consumes: grants from Task 5.
+- The suite is table-driven. `ALLOWED_CASES` and `DENIED_CASES` are lists of
+  `pytest.param(AccessCase(user, password, sql), id="kebab-case-id")`, consumed by
+  `test_allowed_access` and `test_denied_access`. Read the file before editing and match its
+  existing helpers exactly — do not introduce new ones.
+- Fixtures use `admin_sql(...)` for setup/teardown, `scope="module"`, yielding between setup and
+  teardown (see the `future_table` fixture as the model).
+- Produces: a passing suite. **Do not write a target count into the plan or any document — run it
+  and record the number the run actually reports.** An earlier revision of this plan asserted
+  "23 → 34" from arithmetic and was wrong twice.
 
-- [ ] **Step 1: Add the new section before the "Default privileges on future tables" section (before line 225)**
+**Two cases need a dedicated test, not a table entry.** The reprice denial and the UPDATE denial
+must be shown to fail for *different reasons* — `23P01 exclusion_violation` versus permission
+denial. `test_denied_access` only asserts that a statement failed, so routing both through it
+would prove strictly less than the design claims. Add one test that asserts on the distinct error
+text of each, following whatever error-capture mechanism `test_denied_access` already uses.
+
+**A fixture is required for the write cases:** an item with no price row, so Sales' permitted
+INSERT has a target. Model it on `future_table`, and tear down the price row *before* the item —
+the FK is `ON DELETE RESTRICT`.
+
+- [ ] **Step 1 (SUPERSEDED — specification only, do not run as bash)**
 
 ```bash
 # =============================================================================
@@ -794,29 +823,48 @@ admin_sql "DELETE FROM items WHERE sku = 'SKU-VERIFY-PRICE';"
 
 - [ ] **Step 2: Run the full proof**
 
+The self-contained run builds a fresh database and the pytest image, waits for the seed to be
+queryable, and returns pytest's exit status:
+
 ```bash
-cd /home/xear/govtech_de_tha && ./section3_system_design/design1_database_access/verify_access.sh
+cd /home/xear/govtech_de_tha/section3_system_design/design1_database_access
+docker compose up --build --abort-on-container-exit --exit-code-from access-tests
 ```
 
-Expected: `PASS: 34  FAIL: 0`, exit status 0.
+Expected: exit status 0, every case passing. **Record the actual case count from this run** — it
+is the number that goes into the docs in Task 8. Do not carry a predicted number forward.
 
-Read the two denial messages specifically. The reprice case must show
-`ERROR:  conflicting key value violates exclusion constraint`, and the UPDATE case must show
-`ERROR:  permission denied for table item_prices`. **If both show the same error type, the
-two-layer claim is not demonstrated** and the cases need adjusting.
+Read the two denial assertions specifically. The reprice case must fail with
+`conflicting key value violates exclusion constraint`, and the UPDATE case with
+`permission denied for table item_prices`. **If both fail with the same error type, the two-layer
+claim is not demonstrated** and the test needs adjusting — that pair is the whole point of the
+task.
+
+Then confirm the change did not break CI's invocation of the same suite:
+
+```bash
+grep -n "design1_database_access" /home/xear/govtech_de_tha/.github/workflows/tests.yml
+```
 
 - [ ] **Step 3: Commit**
 
 ```bash
-git add section3_system_design/design1_database_access/verify_access.sh
-git commit -m "test(section3): prove price access for all three roles, 23 -> 34 cases
+git add section3_system_design/design1_database_access/tests/test_access.py
+git commit -F <message-file>
+```
+
+Message body:
+
+```
+test(section3): prove price access for all three roles
 
 Covers every role against both new objects rather than sampling. The pair worth
 reading is Sales attempting a reprice versus Sales attempting an UPDATE: the
 first is denied by the EXCLUDE constraint with 23P01 while holding INSERT, the
-second by the grant matrix. Two independent mechanisms enforcing one policy.
+second by the grant matrix. Two independent mechanisms enforcing one policy, so
+each is asserted on its own error text rather than on mere failure.
 
-Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
 ```
 
 ---
@@ -989,27 +1037,31 @@ It currently reads "Also rejected: item categories, a price-history table, and a
 Each in the register's five-heading form, with `Verify` commands that have actually been run:
 
 - **S2.23** — temporal pricing. Evidence: 500 intervals across 200 items; a quarter never reprice; line items carry the price in force at their `transacted_at`. If wrong: the sale-time snapshot means query 1's SQL is unaffected regardless; only catalogue-side analysis would be lost.
-- **S2.24** — prices are write-once for all three teams, enforced twice (grant matrix and `EXCLUDE`). Evidence: cases 8 and 9 of `verify_access.sh`, showing `23P01` and `permission denied` respectively.
+- **S2.24** — prices are write-once for all three teams, enforced twice (grant matrix and `EXCLUDE`). Evidence: the dedicated two-layer test in `tests/test_access.py`, showing `23P01` for the reprice attempt and `permission denied` for the UPDATE.
 - **S2.25** — an unpriced item is representable; a constraint trigger was rejected to keep procedural code out of the schema, and `v_items_current`'s INNER JOIN makes the failure fail-safe. Verify: the `LEFT JOIN … IS NULL` query returning 0 rows.
 
 - [ ] **Step 5: Update the Design 1 README case count**
 
-`section3_system_design/design1_database_access/README.md` claims 23/23 in several places. Update to 34/34 — and grep the repo for any other occurrence:
+`section3_system_design/design1_database_access/README.md` and `VERIFICATION.md` state a case
+count. Update both to the number Task 6's run actually reported — never to a predicted one. Then
+sweep the repo for any other stale occurrence, including the root README and `CLAUDE.md`'s status
+table (`CLAUDE.md` is untracked; fix it on disk but never stage it):
 
 ```bash
-grep -rn "23/23\|23 PASS\|PASS: 23" --include="*.md" --include="*.sh" .
+grep -rn "23/23\|23 cases\|23 access" --include="*.md" --include="*.py" --include="*.yml" .
 ```
 
-Expected after the edit: no hits.
+Expected after the edit: no hits that refer to the current case count.
 
 - [ ] **Step 6: Final full verification before committing docs**
 
 ```bash
 cd section2_database && docker compose down -v && docker compose up -d --build
-cd /home/xear/govtech_de_tha && ./section3_system_design/design1_database_access/verify_access.sh
+cd /home/xear/govtech_de_tha/section3_system_design/design1_database_access
+docker compose up --build --abort-on-container-exit --exit-code-from access-tests
 ```
 
-Expected: `PASS: 34  FAIL: 0`. Every figure written in steps 1–5 must match this run.
+Expected: exit status 0, all cases passing. Every figure written in steps 1–5 must match this run.
 
 - [ ] **Step 7: Commit**
 
