@@ -3,8 +3,9 @@
 Captured from a real, self-contained Docker Compose run of
 [`tests/test_access.py`](tests/test_access.py). Compose built the Section 2 image from its
 Dockerfile, initialized an empty ephemeral data directory, waited for seeded data to become queryable, and
-then ran the separate pytest container. All 23 access cases were migrated one-for-one from the
-original shell verifier and run successfully.
+then ran the separate pytest container. The 32 access cases are the 23 migrated one-for-one from
+the original shell verifier plus 9 added for the `item_prices` temporal-pricing design (price-read
+access for each role and the two-layer write-once proof); all 32 run successfully.
 
 ```bash
 cd section3_system_design/design1_database_access
@@ -18,8 +19,8 @@ connects over the internal Compose network and requires no Docker socket mount.
 ## Full output
 
 ```
-.......................                                                  [100%]
-23 passed in 0.50s
+................................                                         [100%]
+32 passed in 0.69s
 ```
 
 Exit status: `0`.

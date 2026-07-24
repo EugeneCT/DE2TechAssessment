@@ -9,6 +9,7 @@ erDiagram
     MEMBERS ||--o{ TRANSACTIONS : "places"
     TRANSACTIONS ||--|{ TRANSACTION_ITEMS : "contains (at least one)"
     ITEMS ||--o{ TRANSACTION_ITEMS : "appears in"
+    ITEMS ||--|{ ITEM_PRICES : "priced over time by"
 
     MANUFACTURERS {
         bigint manufacturer_id PK
@@ -35,10 +36,16 @@ erDiagram
         text sku UK "catalogue natural key"
         text item_name
         bigint manufacturer_id FK
-        numeric cost "mutable, snapshotted at sale"
-        numeric weight_kg "mutable, snapshotted at sale"
+        numeric weight_kg "current catalogue weight, snapshotted at sale"
         boolean is_active "soft delete flag"
         timestamptz discontinued_at
+    }
+
+    ITEM_PRICES {
+        bigint item_price_id PK
+        bigint item_id FK
+        numeric unit_price "price in force during valid_period"
+        tstzrange valid_period "EXCLUDE prevents overlap; open upper bound = current"
     }
 
     TRANSACTIONS {
@@ -67,14 +74,22 @@ tool to install and no exported PNG to go stale against the schema. It was also 
 locally with `@mermaid-js/mermaid-cli` against this exact source during this task to confirm
 it parses cleanly before being committed.
 
-One relationship is asymmetric on purpose: `TRANSACTIONS ||--|{ TRANSACTION_ITEMS` is
-one-to-**at-least-one** (`|{`), not one-to-zero-or-more (`o{`) like the other three. A
-transaction with no line items describes nothing that was bought — it isn't a valid resting
-state for the model, only a transient one while a checkout is mid-write. The schema does not
-enforce this at the constraint level (a same-transaction insert of the parent row and its
-first line item is not atomic without deferring the check, which is more machinery than a
-seed-and-report take-home warrants), so treat the `|{` as documenting the intended invariant,
-not a guarantee the database itself would refuse to violate.
+Two relationships are asymmetric on purpose: `TRANSACTIONS ||--|{ TRANSACTION_ITEMS` and
+`ITEMS ||--|{ ITEM_PRICES` are one-to-**at-least-one** (`|{`), not one-to-zero-or-more (`o{`)
+like the other three. Neither "at least one" is a database constraint — Postgres has no cheap
+way to enforce a minimum child count — so both `|{` document an intended invariant, not a
+guarantee the database itself would refuse to violate. They differ in how the invariant is
+upheld:
+
+- A transaction with no line items describes nothing that was bought — it isn't a valid
+  resting state for the model, only a transient one while a checkout is mid-write. Enforcing
+  it at the constraint level needs a deferred check (the parent row and its first line item are
+  not inserted atomically otherwise), which is more machinery than a seed-and-report take-home
+  warrants.
+- An item with no price row is likewise representable, but the seed's build-time assertion
+  fails the init if any item is unpriced, and `v_items_current` INNER-JOINs `item_prices`, so
+  an unpriced item is silently omitted from the catalogue rather than shown at a wrong price
+  (assumptions.md S2.25). The failure mode is fail-safe, so the missing constraint is affordable.
 
 ## Reading the diagram
 
@@ -105,3 +120,20 @@ that isn't unique isn't a key. `members` instead has a surrogate `member_id`
 indexed (`idx_members_membership_id`), non-unique business attribute — present because
 downstream systems and analysts need to look members up by it, but never relied on to
 disambiguate a row.
+
+**Why price lives in `item_prices` over time, but weight stays a column on `items`.** Both are
+per-item facts, and an earlier revision carried both as mutable columns on `items` (`cost` and
+`weight_kg`). They were split because they behave differently over a catalogue's life. A price
+*changes* — an item is repriced, and the old price is a fact worth keeping: query 3
+(`queries/03_price_change_impact.sql`) asks "what did demand do when we changed the price?",
+which has no answer at all if the previous price was overwritten in place. So price became a
+temporal table: each row is a `unit_price` valid over a `valid_period`, a GiST `EXCLUDE`
+constraint makes two overlapping intervals for one item *unrepresentable*, and the open-ended
+current interval is what `v_items_current` selects. Weight, by contrast, is not something the
+brief tracks the history of; what it ties weight to is Logistics' need for the *total weight of
+items bought*, and that number is answered from the per-line snapshot on `transaction_items`
+(`unit_weight_kg`, captured at the moment of sale), not from the current catalogue value. So the
+live catalogue weight can stay a single column on `items` while every past order keeps the weight
+it actually shipped at. Price is snapshotted onto the line item the same way (`unit_price`) — the
+difference is only that price *also* keeps its catalogue-side history, because discarding it is
+destructive and weight's is not needed.

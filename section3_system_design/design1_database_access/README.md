@@ -194,4 +194,4 @@ pytest section3_system_design/design1_database_access -q
 variables.
 
 The captured output of the last run against a freshly built container is in
-[`VERIFICATION.md`](VERIFICATION.md): **23 cases, 23 pass, 0 fail.**
+[`VERIFICATION.md`](VERIFICATION.md): **32 cases, 32 pass, 0 fail.**
