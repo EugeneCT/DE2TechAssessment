@@ -96,13 +96,30 @@ COMMENT ON VIEW v_member_profile IS
 GRANT SELECT ON manufacturers, items, transactions, transaction_items TO logistics_role;
 GRANT SELECT ON v_transaction_totals TO logistics_role;
 
--- Column-level, not table-level (S3.2). "Update the table for completed
--- transactions" means flipping status to 'completed' and stamping completed_at --
--- it does not mean being able to rewrite member_id and retroactively reassign an
--- order to a different member, which a table-level UPDATE would also permit.
-GRANT UPDATE (status, completed_at) ON transactions TO logistics_role;
--- No INSERT, no DELETE on transactions: Logistics services existing orders, it
--- does not create or remove them.
+-- A purpose-specific function is narrower than column-level UPDATE. A column
+-- grant would also allow Logistics to cancel, refund or reopen transactions.
+-- This interface permits exactly one transition: pending -> completed.
+CREATE FUNCTION complete_transaction(p_transaction_id BIGINT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+BEGIN
+    UPDATE public.transactions
+       SET status = 'completed',
+           completed_at = clock_timestamp()
+     WHERE transaction_id = p_transaction_id
+       AND status = 'pending';
+    RETURN FOUND;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION complete_transaction(BIGINT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION complete_transaction(BIGINT) TO logistics_role;
+
+-- No direct UPDATE, INSERT or DELETE on transactions: Logistics services
+-- existing orders only through the completion interface above.
 
 -- =============================================================================
 -- Analytics
@@ -202,23 +219,9 @@ GRANT SELECT ON v_items_current TO analytics_role;
 -- logistics_role on either object.
 
 -- =============================================================================
--- Default privileges for future tables (S3.5) -- the part usually missed. A
--- table created in this schema after this script runs would otherwise sit
--- outside the scheme entirely, visible only to whoever created it, until someone
--- remembers to GRANT on it by hand. This makes the two broad-read teams'
--- visibility hold automatically for anything created later by sales_admin (the
--- owner role), the same way it already holds for everything created by
--- 01_schema.sql today.
---
--- Scoped to logistics_role/analytics_role only, matching their existing
--- broad-read grants above -- sales_role's access is deliberately narrow (one
--- table, specific columns) and does not extend to tables that don't exist yet.
--- Demonstrated in tests/test_access.py: a table created by sales_admin after this
--- script has run is readable by logistics_svc and analytics_svc with no
--- additional GRANT, and still denied to sales_svc.
--- =============================================================================
-ALTER DEFAULT PRIVILEGES FOR ROLE sales_admin IN SCHEMA public
-    GRANT SELECT ON TABLES TO logistics_role, analytics_role;
+-- Future objects are denied by default. Automatically granting every new table
+-- to broad-read roles would leak a future sensitive table before anyone reviewed
+-- its purpose. Migrations must add explicit grants or expose a reviewed view.
 
 -- =============================================================================
 -- Row-level security: considered, not used (S3.6). No requirement in the brief

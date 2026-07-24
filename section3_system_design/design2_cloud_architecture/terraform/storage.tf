@@ -1,5 +1,4 @@
-# The API landing and derived buckets from architecture.md §6. The Kafka landing bucket belongs
-# to the explicitly out-of-scope Kafka/GKE path documented in terraform/README.md. Bucket names are globally unique across all of
+# The API landing, Kafka landing, and derived buckets from architecture.md §6. Bucket names are globally unique across all of
 # GCS, so they are derived from project_id rather than left to chance collisions with name_prefix
 # alone.
 
@@ -21,6 +20,10 @@ resource "google_storage_bucket" "images_landing" {
   # therefore a deliberate off, not an omission.
   versioning {
     enabled = false
+  }
+
+  soft_delete_policy {
+    retention_duration_seconds = 0
   }
 
   encryption {
@@ -58,6 +61,10 @@ resource "google_storage_bucket" "images_derived" {
     enabled = false
   }
 
+  soft_delete_policy {
+    retention_duration_seconds = 0
+  }
+
   encryption {
     default_kms_key_name = google_kms_crypto_key.storage.id
   }
@@ -74,6 +81,42 @@ resource "google_storage_bucket" "images_derived" {
   force_destroy = false
 
   labels = var.labels
+
+  depends_on = [google_kms_crypto_key_iam_member.storage_sa_encrypter]
+}
+
+resource "google_storage_bucket" "kafka_images_landing" {
+  name     = "${var.project_id}-${var.name_prefix}-kafka-images-landing"
+  location = var.region
+  project  = var.project_id
+
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+
+  versioning {
+    enabled = false
+  }
+
+  # Cloud Storage otherwise retains deleted objects for seven additional days by default.
+  soft_delete_policy {
+    retention_duration_seconds = 0
+  }
+
+  encryption {
+    default_kms_key_name = google_kms_crypto_key.storage.id
+  }
+
+  lifecycle_rule {
+    condition {
+      age = var.purge_retention_days
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
+  force_destroy = false
+  labels        = var.labels
 
   depends_on = [google_kms_crypto_key_iam_member.storage_sa_encrypter]
 }

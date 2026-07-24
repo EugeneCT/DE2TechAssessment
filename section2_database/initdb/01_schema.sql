@@ -74,8 +74,14 @@ CREATE TABLE items (
     -- referenced item is rejected by the database regardless).
     is_active        BOOLEAN NOT NULL DEFAULT TRUE,
     discontinued_at  TIMESTAMPTZ NULL,
-    -- A retired item must record when it was retired, and an active item must not.
-    CHECK (is_active OR discontinued_at IS NOT NULL)
+    -- Exactly two valid states: active with no retirement timestamp, or inactive
+    -- with one. The weaker `is_active OR discontinued_at IS NOT NULL` would
+    -- incorrectly allow an active item to carry a discontinuation timestamp.
+    CHECK (
+        (is_active AND discontinued_at IS NULL)
+        OR
+        (NOT is_active AND discontinued_at IS NOT NULL)
+    )
     -- No UNIQUE (item_name, manufacturer_id): sku already carries identity, and this
     -- constraint would block legitimate variants (e.g. two pack sizes of one product
     -- from the same manufacturer) that legitimately share a name.
@@ -118,9 +124,9 @@ CREATE TABLE transactions (
                         CHECK (status IN ('pending', 'completed', 'cancelled', 'refunded')),
     transacted_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     completed_at    TIMESTAMPTZ NULL,
-    -- The two columns can never disagree: completed_at is set if and only if the
-    -- status is 'completed'.
-    CHECK ((status = 'completed') = (completed_at IS NOT NULL))
+    -- A refunded transaction was completed before it was refunded, so it retains
+    -- its completion timestamp. Pending and cancelled transactions never completed.
+    CHECK ((status IN ('completed', 'refunded')) = (completed_at IS NOT NULL))
 );
 
 -- ---------------------------------------------------------------------------

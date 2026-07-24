@@ -15,10 +15,8 @@
 -- vs. another bought in many small ones); showing both retires the ambiguity instead
 -- of hiding it behind a single number.
 --
--- transaction_id is included in transaction_items regardless of the owning
--- transaction's status -- "bought" here means "appears on a line item", matching the
--- brief's plain reading of "frequently bought items" (not scoped to completed sales
--- the way spending is in query 01 / assumptions.md S2.12).
+-- Only completed transactions count. A pending checkout is not yet a purchase,
+-- and a cancelled or refunded order should not inflate current purchase demand.
 --
 -- How to run:
 --   docker exec -e PGPASSWORD=sales_admin_dev_only <container> \
@@ -33,6 +31,9 @@ SELECT
     SUM(ti.quantity)                       AS units_sold,
     COUNT(DISTINCT ti.transaction_id)      AS order_count
 FROM transaction_items ti
+JOIN transactions t
+    ON t.transaction_id = ti.transaction_id
+   AND t.status = 'completed'
 JOIN items i
     ON i.item_id = ti.item_id
 GROUP BY i.item_id, i.sku, i.item_name

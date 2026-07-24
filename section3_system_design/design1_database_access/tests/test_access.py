@@ -203,6 +203,15 @@ DENIED_CASES = [
         AccessCase(
             "logistics_svc",
             "logistics_svc_dev_only",
+            "UPDATE transactions SET status = 'cancelled', completed_at = NULL "
+            "WHERE transaction_id = 1;",
+        ),
+        id="logistics-cannot-cancel-transaction",
+    ),
+    pytest.param(
+        AccessCase(
+            "logistics_svc",
+            "logistics_svc_dev_only",
             "UPDATE transactions SET member_id = member_id + 1 "
             "WHERE transaction_id = 1;",
         ),
@@ -377,8 +386,7 @@ def test_logistics_can_complete_transaction(logistics_transaction: None) -> None
         AccessCase(
             "logistics_svc",
             "logistics_svc_dev_only",
-            "UPDATE transactions SET status = 'completed', completed_at = now() "
-            "WHERE transaction_id = 1;",
+            "SELECT complete_transaction(1);",
         )
     )
 
@@ -496,7 +504,7 @@ def test_sales_reprice_and_update_denied_for_different_reasons(
                 "logistics_svc_dev_only",
                 "SELECT * FROM zz_verify_future_table;",
             ),
-            id="logistics-reads-future-table",
+            id="logistics-cannot-read-future-table",
         ),
         pytest.param(
             AccessCase(
@@ -504,12 +512,12 @@ def test_sales_reprice_and_update_denied_for_different_reasons(
                 "analytics_svc_dev_only",
                 "SELECT * FROM zz_verify_future_table;",
             ),
-            id="analytics-reads-future-table",
+            id="analytics-cannot-read-future-table",
         ),
     ],
 )
-def test_future_table_allowed(future_table: None, case: AccessCase) -> None:
-    assert_allowed(case)
+def test_future_table_denied(future_table: None, case: AccessCase) -> None:
+    assert_denied(case)
 
 
 def test_sales_cannot_read_future_table(future_table: None) -> None:

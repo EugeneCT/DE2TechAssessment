@@ -162,6 +162,12 @@ running database (`SELECT count(*), count(DISTINCT membership_id) FROM members` 
 `BIGINT GENERATED ALWAYS AS IDENTITY` surrogate (`member_id`) as the primary key and keeps
 `membership_id` as an indexed (`idx_members_membership_id`), non-unique business attribute.
 
+Downstream transaction ingestion must therefore never resolve a member by `membership_id`
+alone. It must carry the database `member_id` returned at member creation (or resolve through a
+separately unique attribute such as normalized email). If a legacy source supplies only the
+colliding business ID, the load is rejected as ambiguous rather than attaching a sale to an
+arbitrary person.
+
 **`sku` as the catalogue natural key.** The brief lists item name, manufacturer, cost, and
 weight — no SKU. The alternative to introducing one was making `(item_name, manufacturer_id)`
 unique, which would reject a legitimate second row for the same product in a different pack

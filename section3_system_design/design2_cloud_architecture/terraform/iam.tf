@@ -26,6 +26,18 @@ resource "google_service_account" "image_processor" {
   display_name = "image-processor Cloud Run service"
 }
 
+resource "google_service_account" "pubsub_push" {
+  project      = var.project_id
+  account_id   = "${var.name_prefix}-pubsub-push"
+  display_name = "Pub/Sub authenticated push identity"
+}
+
+resource "google_service_account" "kafka_streams" {
+  project      = var.project_id
+  account_id   = "${var.name_prefix}-kafka-streams"
+  display_name = "Kafka Streams workload on GKE"
+}
+
 # The identity CI federates into via Workload Identity Federation below — not a human, and it
 # never holds a downloadable key.
 resource "google_service_account" "ci_deployer" {
@@ -84,6 +96,12 @@ resource "google_storage_bucket_iam_member" "processor_reads_landing" {
   member = "serviceAccount:${google_service_account.image_processor.email}"
 }
 
+resource "google_storage_bucket_iam_member" "processor_reads_kafka_landing" {
+  bucket = google_storage_bucket.kafka_images_landing.name
+  role   = google_project_iam_custom_role.image_reader.id
+  member = "serviceAccount:${google_service_account.image_processor.email}"
+}
+
 resource "google_storage_bucket_iam_member" "processor_writes_derived" {
   bucket = google_storage_bucket.images_derived.name
   role   = google_project_iam_custom_role.image_writer.id
@@ -98,6 +116,19 @@ resource "google_service_account_iam_member" "upload_api_self_sign" {
   service_account_id = google_service_account.upload_api.name
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "serviceAccount:${google_service_account.upload_api.email}"
+}
+
+# The signer must also possess the permission represented by the signed request.
+resource "google_storage_bucket_iam_member" "upload_api_creates_landing_objects" {
+  bucket = google_storage_bucket.images_landing.name
+  role   = google_project_iam_custom_role.image_writer.id
+  member = "serviceAccount:${google_service_account.upload_api.email}"
+}
+
+resource "google_storage_bucket_iam_member" "kafka_streams_writes_landing" {
+  bucket = google_storage_bucket.kafka_images_landing.name
+  role   = google_project_iam_custom_role.image_writer.id
+  member = "serviceAccount:${google_service_account.kafka_streams.email}"
 }
 
 resource "google_bigquery_dataset_iam_member" "processor_writes_metadata" {

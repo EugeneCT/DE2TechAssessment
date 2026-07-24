@@ -24,6 +24,16 @@ resource "google_compute_subnetwork" "private" {
   # API reachability.
   private_ip_google_access = true
 
+  secondary_ip_range {
+    range_name    = "gke-pods"
+    ip_cidr_range = "10.24.0.0/14"
+  }
+
+  secondary_ip_range {
+    range_name    = "gke-services"
+    ip_cidr_range = "10.28.0.0/20"
+  }
+
   log_config {
     aggregation_interval = "INTERVAL_5_SEC"
     flow_sampling        = 0.5
@@ -88,6 +98,9 @@ resource "google_access_context_manager_service_perimeter" "image_platform" {
       "storage.googleapis.com",
       "bigquery.googleapis.com",
       "pubsub.googleapis.com",
+      "managedkafka.googleapis.com",
+      "container.googleapis.com",
+      "run.googleapis.com",
     ]
 
     vpc_accessible_services {
@@ -96,6 +109,9 @@ resource "google_access_context_manager_service_perimeter" "image_platform" {
         "storage.googleapis.com",
         "bigquery.googleapis.com",
         "pubsub.googleapis.com",
+        "managedkafka.googleapis.com",
+        "container.googleapis.com",
+        "run.googleapis.com",
       ]
     }
   }

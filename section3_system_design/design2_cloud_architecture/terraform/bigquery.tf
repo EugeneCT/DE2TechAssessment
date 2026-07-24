@@ -58,6 +58,32 @@ resource "google_bigquery_table" "image_events" {
   labels = var.labels
 }
 
+# A Pub/Sub BigQuery subscription writes the original message as BYTES plus delivery metadata.
+# Keeping this envelope separate avoids forcing dead letters into the business table's schema.
+resource "google_bigquery_table" "image_events_dlq" {
+  dataset_id          = google_bigquery_dataset.image_metadata.dataset_id
+  table_id            = "image_events_dlq"
+  project             = var.project_id
+  deletion_protection = false
+
+  time_partitioning {
+    type          = "DAY"
+    field         = "publish_time"
+    expiration_ms = var.purge_retention_days * 24 * 60 * 60 * 1000
+  }
+
+  schema = jsonencode([
+    { name = "data", type = "BYTES", mode = "NULLABLE" },
+    { name = "subscription_name", type = "STRING", mode = "NULLABLE" },
+    { name = "message_id", type = "STRING", mode = "NULLABLE" },
+    { name = "publish_time", type = "TIMESTAMP", mode = "REQUIRED" },
+    { name = "attributes", type = "JSON", mode = "NULLABLE" },
+    { name = "ordering_key", type = "STRING", mode = "NULLABLE" },
+  ])
+
+  labels = var.labels
+}
+
 # README.md §3 ("Analyst access") and §7: analysts read authorized views with column policy tags,
 # never the base table. A real deployment would additionally define a BigQuery Data Catalog
 # taxonomy and policy tag for tenant_id/uploader-identifying columns and attach it to the base

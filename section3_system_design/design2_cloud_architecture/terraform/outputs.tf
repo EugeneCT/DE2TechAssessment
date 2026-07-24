@@ -73,3 +73,18 @@ output "pubsub_topic_image_events" {
 output "pubsub_topic_image_events_dlq" {
   value = google_pubsub_topic.image_events_dlq.id
 }
+
+output "gke_cluster" {
+  description = "Regional private GKE cluster hosting the company-managed Kafka Streams application."
+  value       = google_container_cluster.kafka_streams.name
+}
+
+output "managed_kafka_cluster" {
+  description = "Google-managed Kafka cluster used by the company-managed Streams application."
+  value       = google_managed_kafka_cluster.images.id
+}
+
+output "managed_kafka_connect_cluster" {
+  description = "Google-managed Kafka Connect cluster bridging image-landed to Pub/Sub."
+  value       = google_managed_kafka_connect_cluster.images.id
+}

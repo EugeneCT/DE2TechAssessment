@@ -5,10 +5,8 @@
 # most security-relevant edge in the design (architecture.md §4, step 8: "the processor can
 # require roles/run.invoker and reject anything that is not Pub/Sub") undemonstrated.
 #
-# NOT covered here: the Java Kafka Streams application's direct publish path to Pub/Sub
-# (architecture.md §3.2) — that is part of the out-of-scope GKE/managed Kafka path.
-# Both ingest paths converge on the image_events topic created below; only the GCS-notification
-# producer side is wired up here.
+# The managed Kafka Connect sink in kafka.tf is the second producer. Both ingestion paths
+# converge on the image_events topic below.
 
 resource "google_pubsub_topic" "image_events" {
   project = var.project_id
@@ -72,7 +70,8 @@ resource "google_pubsub_subscription" "image_events_push" {
     push_endpoint = google_cloud_run_v2_service.image_processor.uri
 
     oidc_token {
-      service_account_email = google_service_account.image_processor.email
+      service_account_email = google_service_account.pubsub_push.email
+      audience              = google_cloud_run_v2_service.image_processor.uri
     }
   }
 
@@ -122,8 +121,8 @@ resource "google_pubsub_subscription" "image_events_dlq_to_bq" {
   topic   = google_pubsub_topic.image_events_dlq.name
 
   bigquery_config {
-    table            = "${var.project_id}.${google_bigquery_dataset.image_metadata.dataset_id}.${google_bigquery_table.image_events.table_id}"
-    use_topic_schema = false
+    table            = "${var.project_id}.${google_bigquery_dataset.image_metadata.dataset_id}.${google_bigquery_table.image_events_dlq.table_id}"
+    use_table_schema = true
     write_metadata   = true
   }
 
@@ -145,5 +144,12 @@ resource "google_cloud_run_v2_service_iam_member" "pubsub_invokes_processor" {
   location = var.region
   name     = google_cloud_run_v2_service.image_processor.name
   role     = "roles/run.invoker"
-  member   = "serviceAccount:${google_service_account.image_processor.email}"
+  member   = "serviceAccount:${google_service_account.pubsub_push.email}"
+}
+
+# Pub/Sub's service agent signs the OIDC token as the dedicated push identity.
+resource "google_service_account_iam_member" "pubsub_mints_push_token" {
+  service_account_id = google_service_account.pubsub_push.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${google_project_service_identity.pubsub.email}"
 }

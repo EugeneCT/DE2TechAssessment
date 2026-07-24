@@ -15,7 +15,7 @@ matters.
 | File | What it is |
 |---|---|
 | [`mcp_generated_architecture/`](mcp_generated_architecture/) | **The complete diagram set for assessment:** three editable draw.io files with matching JPG exports |
-| [`terraform/`](terraform/) | A validated, never-applied Terraform subset; see `terraform/README.md` for the implemented resources and deliberate omissions |
+| [`terraform/`](terraform/) | Validated, never-applied Terraform for the project-level platform infrastructure; see its README for prerequisites and boundaries |
 | `README.md` | This file — the stakeholder concerns, the service trade-offs, the best-practice matrix, the assumptions |
 
 ### Recommended diagram reading order
@@ -104,7 +104,7 @@ alternative was, and what decided it.
 
 | Need | Chosen | Obvious alternative | What decided it |
 |---|---|---|---|
-| Upload endpoint | **Cloud Run** `upload-api` behind a global external Application Load Balancer with Cloud Armor | GKE Ingress; App Engine; API Gateway + Cloud Functions | The endpoint does almost nothing — verify a JWT, mint a signed URL — so it should cost nothing when idle and need no cluster. Cloud Run scales to zero, deploys as a revision, and rolls back by shifting traffic. Cloud Armor gives WAF and rate limiting at Google's edge, before a container is ever woken |
+| Upload endpoint | **Cloud Run** `upload-api` | GKE Ingress; App Engine; API Gateway + Cloud Functions | The endpoint verifies a JWT and mints a signed URL. It needs no dedicated cluster, deploys as a revision, and can scale down; production keeps one minimum instance to reduce user-visible cold starts, so it is not literally free while idle |
 | Image transfer | **V4 signed URL, client PUTs straight to GCS** | Bytes proxied through the API | S3.12. Proxying binds every upload to a container's memory and request timeout, and pays for the same bytes twice |
 | Kafka Streams application | **Company-managed Java application on regional GKE Standard** | Cloud Run service; GCE managed instance group | Kafka Streams is an always-on consumer with partition assignment, rebalances and potentially local RocksDB state. GKE provides stable replicas, graceful rolling deployment, persistent volumes for state stores and autoscaling on consumer lag while the company retains operational ownership |
 | Kafka brokers | **Google Cloud Managed Service for Apache Kafka**, private access across three zones | Strimzi on GKE; Kafka on GCE | S3.9 interprets “Kafka stream” as the application. Managed brokers remove patching, storage administration and partition rebalancing from the company without changing its ownership of the stream-processing code. Strimzi is the documented fallback if the stricter interpretation is required |
@@ -282,13 +282,12 @@ every pull request and `apply` on merge, authenticating through Workload Identit
 no key exists. Humans do not hold write roles in prod, which prevents most drift rather than
 detecting it; a scheduled `terraform plan` in CI reports whatever drift remains.
 
-*The Terraform in this directory (`terraform/`) is a representative subset, not a complete
-deployment of every diagrammed service.* The GKE cluster, Managed Kafka cluster/topics,
-Managed Kafka Connect route, Kafka landing bucket, and load-balancer/Cloud Armor edge remain
-design-only. The full CI/CD flow — remote state, `plan` on every pull request, `apply` on merge
-and Workload Identity Federation for CI — is also the intended production setup, not something
-built here. Per S3.13, the supplied subset is `init -backend=false`/`validate`/`fmt -check`
-clean and **never applied** because no GCP project or credential exists in this environment.
+The supplied Terraform creates the project-level data plane, including GKE, Managed Kafka,
+Managed Kafka Connect, all three buckets, Pub/Sub, BigQuery, Cloud Run, Artifact Registry and
+Workload Identity. Application images remain immutable CI inputs; organization policy, the
+state bucket and report assets are bootstrap/external boundaries documented in
+`terraform/README.md`. It is `validate`/`fmt -check` clean and **never applied** because no GCP
+project or credential exists in this environment.
 
 **The processing scripts — the asset the brief names specifically.** The engineers' existing code
 is containerised and treated as a versioned artefact, not as files on a server:

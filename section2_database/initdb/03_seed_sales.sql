@@ -165,10 +165,9 @@ SELECT
 FROM generate_series(1, 60000) AS gs
 ORDER BY gs;
 
--- Status mix: 70% completed / 15% pending / 10% cancelled / 5% refunded. completed_at is
--- set if and only if completed (schema CHECK enforces this; the CASE below mirrors it so
--- the constraint can never actually fire), capped at the anchor so nothing "completes" in
--- the future.
+-- Status mix: 70% completed / 15% pending / 10% cancelled / 5% refunded.
+-- A refunded order retains the time at which it completed before being refunded.
+-- The completion timestamp is capped at the anchor so nothing completes in the future.
 INSERT INTO transactions (member_id, status, transacted_at, completed_at)
 SELECT
     mi.member_id,
@@ -180,7 +179,7 @@ SELECT
     END,
     tp.transacted_at,
     CASE
-        WHEN tp.status_roll < 0.70
+        WHEN tp.status_roll < 0.70 OR tp.status_roll >= 0.95
             THEN least(
                 tp.transacted_at + interval '1 hour' + random() * interval '3 days',
                 (SELECT as_of FROM seed_anchor)

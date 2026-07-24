@@ -42,7 +42,7 @@ statement to change who has access.
 | `logistics_role`, `analytics_role`, `sales_role` | `SCHEMA public` | `USAGE` | Makes the table grants below reachable at all |
 | `logistics_role` | `manufacturers`, `items`, `transactions`, `transaction_items` | `SELECT` | "Get the sales details" |
 | `logistics_role` | `v_transaction_totals` | `SELECT` | "…particularly the weight of the total items bought" |
-| `logistics_role` | `transactions` | `UPDATE (status, completed_at)` | "Update the table for completed transactions" |
+| `logistics_role` | `complete_transaction(bigint)` | `EXECUTE` | Atomically changes only `pending → completed`; direct table updates remain denied |
 | `logistics_role` | `item_prices`, `v_items_current` | *(none)* | Their stated need is weight, and price is not weight — see §4 |
 | `analytics_role` | `manufacturers`, `items`, `transactions`, `transaction_items` | `SELECT` | "Perform analysis on the sales…" |
 | `analytics_role` | `v_transaction_totals` | `SELECT` | Sales-side analysis |
@@ -56,7 +56,7 @@ statement to change who has access.
 | `sales_role` | `item_prices` | `INSERT` | Price lives here, not on `items`, so a new item is unsellable without it — see §4 |
 | `sales_role` | `item_prices` | *(no `SELECT`, no `UPDATE`, no `DELETE`)* | Makes prices write-once — see §4 |
 | `sales_role` | everything else | *(none)* | Sales' stated needs are scoped to the catalogue only |
-| `logistics_role`, `analytics_role` | future tables in `public`, created by `sales_admin` | `SELECT` (via `ALTER DEFAULT PRIVILEGES`) | A table added later doesn't silently sit outside the scheme |
+| All team roles | future tables in `public` | *(none by default)* | New data must pass an explicit owner/security review before any grant |
 | `PUBLIC` | `SCHEMA public`, `DATABASE sales` | *(all revoked)* | Nobody gets anything by default |
 
 No role gets `CREATE` on `public`. Verified: all three service accounts are refused
@@ -64,16 +64,13 @@ No role gets `CREATE` on `public`. Verified: all three service accounts are refu
 
 ## 4. Reasoning for the non-obvious choices
 
-### Column-level `UPDATE` for Logistics, not table-level
+### A constrained completion function for Logistics
 
-The brief says "update the table for completed transactions" — that reads as *status and
-completion time*, not *any column*. A table-level `GRANT UPDATE ON transactions` would also
-let Logistics rewrite `member_id`, retroactively reassigning a real order to a different
-member — a data-integrity hole with no stated business need behind it. `GRANT UPDATE (status,
-completed_at) ON transactions` closes that gap at the privilege layer: `UPDATE transactions
-SET status = 'completed', completed_at = now() WHERE …` succeeds; `UPDATE transactions SET
-member_id = … WHERE …` fails with `permission denied for table transactions`, proven in
-`VERIFICATION.md`.
+The brief allows Logistics to mark work completed, not to choose arbitrary lifecycle states.
+`complete_transaction(bigint)` is a `SECURITY DEFINER` function with a fixed safe search path
+that performs only `pending → completed` and sets the timestamp atomically. Logistics receives
+`EXECUTE` on that function and no direct `UPDATE` on the table, so it cannot cancel, refund,
+backdate, reassign, or partially update an order.
 
 ### Analytics reads membership status through a view, never `members` directly
 
@@ -195,11 +192,9 @@ statement appears in `04_roles.sql`; that's the tested answer, not an oversight.
   Sales duties are entirely catalogue-scoped ("add new items", "remove old items"); nothing
   says Sales sees order history, so nothing is granted there. Proven: both `SELECT` and
   `UPDATE` on `transactions` are refused to `sales_svc`.
-- **`ALTER DEFAULT PRIVILEGES` scoped to `logistics_role` / `analytics_role` only.** Both are
-  broad-read roles already; extending that automatically to tables created later matches their
-  existing scope. `sales_role`'s access is deliberately narrow (one table, five columns) and
-  does not expand automatically just because a new table appears — a new table might not even
-  be catalogue-related.
+- **No permissive future-table defaults.** A newly created relation can contain an entirely new
+  sensitivity class, so every role starts with no access. Its owner must make a reviewed,
+  explicit grant after classifying the data.
 
 ## 6. Re-running the proof
 

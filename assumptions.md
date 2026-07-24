@@ -537,8 +537,8 @@ match is inside "member*ship*" or "relation*ship*". Payment would add a tender r
 for ("spending" is `SUM(line_price)`; cancelled-order exclusion is `transactions.status`), and a
 shipment table would have to invent every column, since Section 1 supplies no address. Logistics'
 "update the table for completed transactions" is answered more literally, and more tightly, by
-`GRANT UPDATE (status, completed_at) ON transactions` — a column-level grant that also proves
-Logistics cannot touch `member_id`. Also rejected: item categories and an audit table. A
+the constrained `complete_transaction(bigint)` function, which also proves Logistics cannot
+touch `member_id` or invent another lifecycle transition. Also rejected: item categories and an audit table. A
 price-history table was rejected here in an earlier revision but has since been **built** (see
 S2.23) — it passes the filter that excluded the other two because it invents no columns: it reuses
 the price the brief already supplies and adds only time bounds, where a categories table or an
@@ -549,10 +549,10 @@ deliberate rather than overlooked.
 
 ## Section 3 — as built
 
-**Delivered.** Design 1's roles are applied to the running database and proven — 32 of 32 cases
+**Delivered.** Design 1's roles are applied to the running database and proven — 33 of 33 cases
 behave as designed, with every forbidden operation's real Postgres error captured. Design 2 ships
 exactly three editable draw.io architecture diagrams with matching JPG exports, a detailed
-written design, and Terraform that is **validated but never applied** (53 resources; `fmt`, `init` and
+written design, and Terraform that is **validated but never applied** (`fmt`, `init` and
 `validate` all pass, `apply` is impossible without a GCP project).
 
 ### Design 1 — database access strategy
@@ -560,12 +560,12 @@ written design, and Terraform that is **validated but never applied** (53 resour
 | # | Assumption | Reasoning |
 |---|---|---|
 | S3.1 | **Group roles hold the grants; login roles inherit by membership** | Keeps the grant matrix the unit of review. Revoking a person is a `REVOKE ... FROM` on membership, never an edit to a permission — so access can be removed without anyone re-reasoning about the privilege model |
-| S3.2 | **Logistics gets column-level `UPDATE (status, completed_at)`, not table-level** | The brief says "update the table for completed transactions". A table-level grant would also let Logistics rewrite `member_id`, retroactively reassigning an order to a different member. The column list is what makes the privilege match the sentence |
+| S3.2 | **Logistics executes `complete_transaction(bigint)` and gets no direct table update** | The brief authorizes one transition, not arbitrary status editing. The security-definer function performs only `pending → completed`, sets the timestamp atomically, and uses a fixed safe search path |
 | S3.3 | **Analytics reads a reduced-disclosure view, never the `members` base table** | "Analysis on the sales and membership status" needs no email, mobile number or date of birth, so `v_member_profile` withholds all three. Least privilege applies to columns, not just to verbs — granting `SELECT` on `members` would hand an analytics account the full contact set to answer a question that never touches it. **Deliberately not called "PII-free":** names are personal data and remain in the view, because `membership_id` is `<last_name>_<hash>` by the brief's own construction — the surname is recoverable from the business identifier no matter what the view selects. Dropping `last_name` while keeping `membership_id` would be theatre. This is data minimisation, not anonymisation, and the code comments say so |
 | S3.4 | **Sales' "remove old items" is `UPDATE (is_active, discontinued_at)`, not `DELETE`** | A hard delete violates the foreign key from `transaction_items`, which is exactly why Section 2 chose `ON DELETE RESTRICT` (S2.3). Granting `DELETE` would hand Sales a privilege that fails on every item with sales history — 10 of 200 in the seed. Soft delete is both the working mechanism and the safe one |
-| S3.5 | **`REVOKE ALL ON SCHEMA public FROM PUBLIC`, plus `ALTER DEFAULT PRIVILEGES`** | Without the second, a table created next month sits outside the scheme entirely and silently inherits whatever the creator's defaults were. This is the part of a grant strategy that is usually missing |
+| S3.5 | **`REVOKE ALL ON SCHEMA public FROM PUBLIC`; future tables grant nothing automatically** | A future table has not yet been classified. Default-deny forces an explicit owner/security review rather than silently expanding broad read roles |
 | S3.6 | **Row-level security considered and rejected** | No requirement partitions rows by team — all three teams need all rows and differ only in columns and verbs. RLS would add policy surface with nothing to enforce. Recorded so the omission reads as deliberate |
-| S3.7 | **The roles are applied to the running database and proven** | A permission scheme nobody executed is a claim, and column-level grants are easy to get subtly wrong. **Done:** each role was exercised against the live Section 2 container across 32 cases — every permitted operation succeeding and every forbidden one failing with its real Postgres error captured in `VERIFICATION.md`. 32 pass, 0 fail |
+| S3.7 | **The roles are applied to the running database and proven** | Each role is exercised against the live Section 2 container across 33 cases, including constrained completion and default-deny future tables. 33 pass, 0 fail |
 
 ### Design 2 — cloud architecture
 
@@ -576,7 +576,7 @@ written design, and Terraform that is **validated but never applied** (53 resour
 | S3.10 | **The external service places image bytes in Kafka records, with an enforced maximum payload size** | This follows the brief's “Kafka stream that uploads images” literally and treats the producer as outside scope. Kafka's near-1 MiB defaults must be raised consistently across producer, topic, broker and consumer, while an explicit application limit rejects oversized media to a dead-letter topic. The company Kafka Streams application persists one image object to `kafka-images-landing`, then publishes a small `image-landed` event for Managed Kafka Connect to sink into Pub/Sub. If payloads grow materially, migrate to GCS-first claim-check events |
 | S3.11 | **The 7-day purge needs two mechanisms, not one** | The brief says images *and their metadata*. GCS Object Lifecycle deletes the objects; BigQuery **partition expiration** deletes the metadata. A design that sets only the bucket rule leaves metadata behind indefinitely — a compliance miss that is easy to ship and hard to notice |
 | S3.12 | **Uploads use signed URLs; bytes never transit the API** | The API issues a signed URL and the client writes straight to GCS. Compute never handles the payload, so throughput is not bounded by container memory or request timeouts and egress is not paid twice |
-| S3.13 | **Terraform is written and validated, never applied** | There is no GCP project or credential here, so `apply` is impossible. **Done:** `fmt -check -recursive`, `init -backend=false` and `validate` were all run and all pass at Terraform 1.9.8 against google/google-beta 7.41.0, across 53 resources. The documentation states **validated, never applied** and never implies a deployment |
+| S3.13 | **Terraform is written and validated, never applied** | There is no GCP project or credential here, so `apply` is impossible. **Done:** `fmt -check -recursive`, `init -backend=false` and `validate` pass at Terraform 1.9.8 against google/google-beta 7.41.0. The configuration now covers the project-level data plane, while its README explicitly identifies organization bootstrap, state, application images and report assets as external inputs |
 | S3.14 | **The architecture ships as exactly three editable draw.io diagrams with matching JPG exports** | `.drawio` is one of the formats named by the brief and remains editable; JPG renders directly in the repository. The three views are high-level architecture, detailed data flow, and detailed security/operations/resilience |
 
 ---
