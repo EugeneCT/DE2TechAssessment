@@ -21,10 +21,10 @@ allowed to change or read anything).
 ### 1.1 Data plane — the path of one image
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph EXT["External clients"]
     WEBA["Web app A<br/>browser / mobile<br/>uploads via the API"]
-    WEBB["Web app B<br/>Kafka producer<br/>operated by the company"]
+    WEBB["External image service<br/>outside this design's scope<br/>Kafka producer"]
   end
 
   subgraph REG["Google Cloud - region asia-southeast1, private subnets, inside a VPC-SC perimeter"]
@@ -34,14 +34,16 @@ flowchart LR
       API["Cloud Run upload-api<br/>mints a V4 signed URL"]
     end
 
-    subgraph INGB["Ingest path B - Kafka on GKE, run with Strimzi"]
-      BRK["Kafka brokers x3, one per zone<br/>RF=3, min.insync.replicas=2<br/>TLS + mTLS, retention 24h"]
-      CON["Kafka Connect<br/>Pub/Sub sink connector"]
+    subgraph INGB["Ingest path B - company-managed Java Kafka Streams"]
+      KAPP["GKE regional - Java Kafka Streams app<br/>3 replicas across zones, PDB<br/>company-owned release and operations"]
+      BRK["Managed Service for Apache Kafka<br/>private, multi-zone brokers<br/>TLS + IAM/SASL, retention 24h"]
+      CON["Managed Kafka Connect<br/>Pub/Sub Sink connector"]
     end
 
-    LAND[("GCS images-landing<br/>CMEK, UBLA, PAP<br/>lifecycle: delete at 7 days")]
+    APILAND[("GCS api-images-landing<br/>signed uploads only<br/>lifecycle: delete at 7 days")]
+    KAFLAND[("GCS kafka-images-landing<br/>Kafka Streams writes only<br/>lifecycle: delete at 7 days")]
     TOPIC{{"Pub/Sub topic image-events"}}
-    SUB{{"Push subscription<br/>backoff 10s to 600s, max 5 attempts"}}
+    SUB{{"Filtered push subscription<br/>API GCS events OR Kafka output events<br/>backoff 10s to 600s, max 5 attempts"}}
     DLQ{{"Dead-letter topic image-events-dlq"}}
     PROC["Cloud Run image-processor<br/>the engineers' code, digest-pinned<br/>idempotent on generation + sha256"]
     DERV[("GCS images-derived<br/>lifecycle: delete at 7 days")]
@@ -56,21 +58,24 @@ flowchart LR
   WEBA -->|"1 - HTTPS + JWT, ask for an upload URL"| LB
   LB --> API
   API -.->|"2 - signed URL, PUT-only, 15 min"| WEBA
-  WEBA ==>|"3 - PUT image bytes straight to GCS"| LAND
-  WEBB ==>|"4 - PUT image bytes"| LAND
-  WEBB -->|"5 - produce a 1 KB pointer message"| BRK
+  WEBB -->|"4 - publish image record"| BRK
+  BRK -->|"5 - consume input topic"| KAPP
+  KAPP ==>|"6 - write one image object"| KAFLAND
+  KAPP -->|"7 - publish image-landed event<br/>after GCS write succeeds"| BRK
   BRK --> CON
-  CON -->|"6 - bridge to Pub/Sub"| TOPIC
-  LAND -->|"7 - object-finalize notification"| TOPIC
+  CON -->|"8 - Pub/Sub Sink"| TOPIC
+  WEBA ==>|"3 - PUT image bytes straight to GCS"| APILAND
+  APILAND -->|"4A - object-finalize notification"| TOPIC
   TOPIC --> SUB
-  SUB -->|"8 - push, OIDC-signed"| PROC
+  SUB -->|"9 - push, OIDC-signed"| PROC
   SUB -.->|"after 5 failed attempts"| DLQ
-  PROC ==>|"9 - read bytes"| LAND
-  PROC ==>|"10 - write derived objects"| DERV
-  PROC -->|"11 - enriched metadata, Storage Write API"| BQ
+  PROC ==>|"10A - read API image"| APILAND
+  PROC ==>|"10B - read Kafka image"| KAFLAND
+  PROC ==>|"11 - write derived objects"| DERV
+  PROC -->|"12 - enriched metadata, Storage Write API"| BQ
   DLQ -.->|"BigQuery subscription, no code"| BQ
   BQ --> VIEWS --> BIE --> LOOK
-  LOOK -->|"12 - dashboards and ad-hoc SQL"| ANA
+  LOOK -->|"13 - dashboards and ad-hoc SQL"| ANA
 
   classDef compute fill:#dae8fc,stroke:#6c8ebf,color:#000
   classDef storage fill:#d5e8d4,stroke:#82b366,color:#000
@@ -79,8 +84,8 @@ flowchart LR
   classDef ext fill:#f8cecc,stroke:#b85450,color:#000
   classDef fail fill:#ffd9cc,stroke:#b85450,color:#000
 
-  class LB,API,BRK,CON,PROC compute
-  class LAND,DERV storage
+  class LB,API,KAPP,BRK,CON,PROC compute
+  class APILAND,KAFLAND,DERV storage
   class TOPIC,SUB msg
   class DLQ fail
   class BQ,VIEWS,BIE,LOOK bi
@@ -106,7 +111,7 @@ flowchart LR
 
   INFRA["Buckets, Pub/Sub, BigQuery,<br/>GKE, Cloud Run, IAM bindings,<br/>lifecycle and expiration rules"]
   RUNTIME["Cloud Run services<br/>and GKE workloads"]
-  DATA["images-landing, images-derived,<br/>BigQuery dataset, broker disks"]
+  DATA["API landing, Kafka landing, derived images,<br/>BigQuery dataset, managed Kafka storage"]
   PEOPLE["Analysts, engineers, on-call<br/>- as Google Groups"]
 
   ENG --> WIF
@@ -147,7 +152,7 @@ The brief: *"a web application which allows users to upload images to the cloud 
    it has already woken up a container. The request carries an end-user JWT minted by **Identity
    Platform**; the API verifies it and decides whether this user may upload at all.
 2. The API does **not** accept the image. It returns a **V4 signed URL** scoped to a single
-   object path that the *server* chooses (`gs://…-images-landing/{yyyy}/{mm}/{dd}/{hh}/{uuid}.jpg`),
+   object path that the *server* chooses (`gs://…-api-images-landing/{yyyy}/{mm}/{dd}/{hh}/{uuid}.jpg`),
    valid for `PUT` only, expiring in 15 minutes.
 3. The client `PUT`s the bytes directly to Cloud Storage over TLS.
 
@@ -170,127 +175,94 @@ documentation before implementing rather than trusting this sentence.
 The brief: *"a separate web application which hosts a Kafka stream that uploads images to the
 same cloud environment. This Kafka stream has to be managed by the company's engineers."*
 
-**Steps 4–6 on the diagram.**
+**Steps 4–8 on the diagram.**
 
-That last sentence is the constraint that decides the design. A provider-operated Kafka —
-Confluent Cloud, or Google's managed Apache Kafka offering — is managed by the *provider's*
-engineers, not the company's, so it is out (S3.9). The remaining options are a VM and Kubernetes.
+S3.9 resolves the ambiguous noun deliberately: **“Kafka stream” means the company-owned Java
+Kafka Streams application; it does not mean the broker control plane.** The external producing
+service is outside this design's scope. It publishes image records to a private input topic in
+Google Managed Kafka. The company's engineers own the stream application's repository, topology,
+configuration, container, deployment, scaling, observability and incident response.
 
-**Kafka runs on a regional GKE cluster under the Strimzi operator.** Three brokers, one per
-zone, `replication.factor=3`, `min.insync.replicas=2`, KRaft (no ZooKeeper), TLS between brokers
-and mTLS to clients using the cluster CA Strimzi issues, reachable only through an internal load
-balancer with no public IP.
+The Java application runs on a **regional GKE Standard cluster** with at least three replicas
+distributed across zones, a PodDisruptionBudget, readiness and liveness probes, graceful
+termination for consumer-group hand-off, and persistent volumes when its topology uses local
+RocksDB state.
 
-**Why not a bare VM.** A VM satisfies the wording — the engineers would certainly be managing it
-— but it contradicts four of the brief's own criteria at once. Rolling a broker to a new Kafka
-version becomes a hand-written runbook rather than a `kubectl edit` the operator executes
-safely (Manageability). Zone-spreading and re-scheduling a dead broker becomes manual
-(High Availability, Fault Tolerance). Adding a fourth broker becomes a build-a-VM task rather
-than editing a `KafkaNodePool` replica count (Elastic, Scalability). Strimzi keeps the ownership
-the brief demands and gives back the operational properties the brief grades.
+**Why GKE rather than a normal Cloud Run service.** Kafka Streams is continuously running:
+instances hold consumer-group membership, own partitions, rebalance and may maintain local state.
+A request-driven service that can scale to zero is the wrong lifecycle. GKE gives the engineers
+explicit control over replica placement, rolling updates, termination grace, state stores and
+lag-based autoscaling. A GCE managed instance group could also run it, but would make application
+placement, health management and releases more procedural.
 
-**Why GKE Standard rather than Autopilot.** Strimzi runs on Autopilot, so this is not a
-capability argument. Brokers are always-on, stateful, and want predictably-sized nodes with
-attached Persistent Disk; Autopilot's per-pod billing and its constraints on node-level tuning
-make it the more expensive and less controllable choice for exactly that shape of workload. A
-separate autoscaled node pool for Connect and other stateless workloads is a reasonable hybrid.
+**The brokers are Google Cloud Managed Service for Apache Kafka**, reached over private
+networking and TLS with IAM/SASL authentication. The service supplies multi-zone brokers and
+automates provisioning, storage, upgrades and rebalancing. The company still owns topic
+configuration, ACLs, retention, capacity decisions and SLOs. This is
+the cost/operations trade: brokers do not scale to zero, but engineers spend their time on the
+stream application the brief names rather than routine broker maintenance.
 
-### 3.1 The claim-check departure (S3.10)
+**Stricter-reading fallback.** If the assessor intended “managed by the company's engineers” to
+include broker binaries and disks, replace the managed broker box with Strimzi on the same
+regional GKE platform. The producer/consumer protocol, topics, GCS object contract, Pub/Sub
+bridge, processor, retention and BI layers do not change.
 
-**The image bytes do not travel through Kafka.** The producer writes the blob to GCS first and
-then publishes a small message that points at it:
+### 3.1 Kafka image-record contract (S3.10)
+
+This revision follows the brief literally: **the external producer places the image in the Kafka
+record**. A representative envelope is:
 
 ```json
 {
   "schema_version": 1,
   "event_id": "0f3c9d2a-…",
-  "gcs_uri": "gs://acme-images-landing/2026/07/23/14/9f8e….jpg",
-  "generation": 1721738400123456,
+  "image_base64": "/9j/4AAQSkZJRgABAQ…",
   "sha256": "9f8e7d…",
   "content_type": "image/jpeg",
   "size_bytes": 3145728,
-  "source": "kafka-web-app",
+  "source": "external-kafka-service",
   "tenant_id": "t-1042",
   "captured_at": "2026-07-23T14:00:00Z"
 }
 ```
 
-That is roughly 400–600 bytes; budget 1 KB.
+Kafka defaults are near 1 MiB, so this design assumes an enforced maximum image size and aligns
+the producer, topic, broker and consumer fetch limits. Oversized images are rejected to a Kafka
+dead-letter topic rather than allowed to destabilise broker memory. For much larger media, the
+claim-check pattern—GCS first, Kafka pointer second—would be the required evolution.
 
-**This departs from a literal reading of the brief, so here is the literal alternative and the
-arithmetic that ruled it out.**
+After validation, the application writes exactly one object to
+`gs://kafka-images-landing/{date}/{event_id}.{ext}`. Only after GCS confirms the write does the
+application publish a small `image-landed` event, containing `event_id`, `gcs_uri`, generation,
+hash and content type, to the Kafka output topic.
 
-The literal design puts the image bytes in the Kafka message. First it does not work out of the
-box: Kafka's broker default `message.max.bytes` is 1,048,588 bytes and the producer default
-`max.request.size` is 1,048,576 — about 1 MiB. A 3 MB photo is rejected until you raise the
-topic's `max.message.bytes`, the broker's `replica.fetch.max.bytes`, and the consumer's
-`fetch.max.bytes` and `max.partition.fetch.bytes` in step. Every one of those is a broker-wide
-memory-pressure decision taken to accommodate one topic.
+### 3.2 Managed Kafka Connect into Pub/Sub
 
-Then the storage cost, at an illustrative 100,000 images/day of 3 MB average:
+A **Google-managed Kafka Connect cluster** runs a Pub/Sub Sink connector. It consumes the
+`image-landed` output topic and publishes the normalized event to the common `image-events`
+Pub/Sub topic. Kafka Connect moves metadata only; it does not reconstruct the image.
 
-| | literal — bytes in Kafka | claim-check — 1 KB pointer |
-|---|---|---|
-| ingested per day | 300 GB | 100 MB |
-| written to broker disk per day (×3 replication) | 900 GB | 300 MB |
-| steady state at 7-day topic retention | **6.3 TB** across 3 brokers | **2.1 GB** |
-| per broker | ~2.1 TB | ~0.7 GB |
-| copies of each image that exist | 4 — three broker replicas plus the GCS object the archive requirement demands anyway | 1 |
-
-Three orders of magnitude, for no capability the brief asks for. Prices move, so treat the
-figures as orders of magnitude rather than a quote — but 6.3 TB of replicated block storage
-against 2.1 GB is not a close call, and the operational costs are worse than the bill: broker
-page-cache thrash, degraded replication throughput, and consumer rebalances caused by a single
-`poll()` returning tens of megabytes and blowing `max.poll.interval.ms`.
-
-**When the literal reading would be right:** if the payloads were small (a few KB of thumbnails
-or telemetry) *and* replaying the bytes themselves from the log were a requirement. Neither
-holds here — the 7-day GCS archive is already the replay surface, and it is required by the
-brief independently.
-
-The trade the claim-check makes is a real one and worth naming: the message and the object are
-now two writes that can diverge. A pointer to an object that failed to upload produces a
-`404` in the processor, which is handled the same way as any other processing failure (§5) —
-retry, then dead-letter. The reverse case, an object with no message, is caught because GCS
-object-finalize notifications also feed the same topic, so the object is processed anyway.
-
-### 3.2 Bridging Kafka into Pub/Sub
-
-A **Kafka Connect** cluster, itself managed by Strimzi as a `KafkaConnect` resource, runs
-Google's Pub/Sub sink connector (the `pubsub-group-kafka-connector`, a Google-maintained open
-source connector, not a managed service) and republishes the topic onto the same Pub/Sub topic
-that the API path feeds.
-
-**Why bridge at all rather than have the processor consume Kafka directly.** Two reasons. First,
-one processing code path instead of two is the single biggest maintainability win available
-here — the processor has one input contract, one retry policy, one dead-letter path, and one
-deployment. Second, Cloud Run's request-driven model does not host a long-lived consumer group
-well: scaling to zero terminates the consumer, and a poll loop is not a request. Cloud Run
-recently gained a non-request-driven "worker pool" resource aimed precisely at pull workloads
-like Kafka consumers; I have not verified its current release stage, so this design does not
-depend on it. If it is GA, consuming Kafka directly from a worker pool becomes a legitimate
-alternative that removes the Connect cluster.
-
-If the connector version turns out not to fit, the fallback is a small consumer `Deployment` on
-the same cluster that reads the topic and publishes to Pub/Sub — a few dozen lines, and the rest
-of the architecture is unchanged.
+This gives both routes one downstream contract without making the Cloud Run processor a
+long-running Kafka consumer. The Managed Kafka service account receives only
+`roles/pubsub.publisher` on that topic. At-least-once delivery is expected: `event_id` and
+`(generation, sha256)` make retries safe.
 
 ## 4. Processing
 
 The brief: *"Code has already been written by the company's software engineers to process the
 images. This code has to be hosted on the cloud."*
 
-**Steps 7–11 on the diagram.**
+**Steps A4–A6 and B5–B7 on the diagram.**
 
-7. Cloud Storage emits an **object-finalize notification** to the Pub/Sub topic `image-events`
-   when the upload completes. The Kafka path arrives on the same topic. From here the two ingest
-   paths are indistinguishable.
-8. A **push subscription** delivers to the Cloud Run processor with an OIDC token, so the
+1. `api-images-landing` emits an **object-finalize notification** to `image-events`. The Kafka
+   landing bucket deliberately has no processing notification; its confirmed write is represented
+   by the `image-landed` Kafka event that Managed Kafka Connect sinks to the same topic.
+2. A **push subscription** delivers to the Cloud Run processor with an OIDC token, so the
    processor can require `roles/run.invoker` and reject anything that is not Pub/Sub.
-9. The processor reads the object.
-10. It writes its outputs to `images-derived` at a deterministic path derived from the source
+3. The processor reads the source object from the `gcs_uri` in the canonical event.
+4. It writes its outputs to `images-derived` at a deterministic path derived from the source
     object, so a redelivery overwrites rather than duplicates.
-11. It writes one enriched metadata row per image to BigQuery through the **Storage Write API**.
+5. It writes one enriched metadata row per image to BigQuery through the **Storage Write API**.
 
 **Idempotency is not optional.** Pub/Sub is at-least-once, so the processor will see duplicates.
 The dedupe key is `(object generation, sha256)` — the generation number distinguishes a genuine
@@ -310,7 +282,9 @@ are independent, so ordering buys nothing and costs availability.
 | Nobody notices the dead letters | Alert on `subscription/num_undelivered_messages > 0` for the DLQ subscription. **The replay window is bounded by the 7-day purge** — a dead letter triaged on day 8 points at an object that no longer exists. Documented triage SLA: 24 hours | Cloud Monitoring alerting policy; explicit runbook SLA |
 | Traffic burst exceeds processing capacity | Pub/Sub absorbs it. Cloud Run scales out to `max-instances`; past that, push delivery gets 429/503 and Pub/Sub backs off and retries. Latency degrades, nothing is lost | Pub/Sub as the buffer; `max-instances` as the cost ceiling |
 | …and the burst is sustained | Messages older than the subscription's retention are dropped. Alert on `oldest_unacked_message_age`. Set retention explicitly rather than relying on the default, which has changed | `oldest_unacked_message_age` alert |
-| A single broker or a whole zone is lost | `replication.factor=3` across three zones with `min.insync.replicas=2` tolerates one zone with no data loss and no write stoppage. Losing two, producers using `acks=all` block rather than lose data. Note the real constraint: broker PersistentVolumes are zonal, so a rescheduled broker pod must land back in its own zone | Strimzi + per-zone node pools + PodDisruptionBudget |
+| A Kafka Streams pod or zone is lost | GKE reschedules the application; the consumer group reassigns partitions and restores state from changelog topics. Three replicas are spread across zones and protected by a PodDisruptionBudget | GKE regional cluster + Kafka Streams state restoration |
+| A managed Kafka broker or zone is lost | The provider-operated multi-zone service replaces failed broker capacity and maintains cluster availability; client retries use bounded exponential backoff | Managed Service for Apache Kafka |
+| Kafka image reaches GCS but publishing `image-landed` fails | Retry the Kafka record with the same `event_id` and deterministic GCS object name; rewriting is idempotent. A scheduled reconciliation compares recent Kafka landing objects with event metadata and republishes any orphan | Deterministic object key + idempotent producer + reconciliation job |
 | Poison record in Kafka | Consumer routes it to a `.dlt` topic instead of halting the consumer group | Kafka dead-letter topic |
 | A region goes down | Honest answer: the hot path is single-region and this is a DR gap by choice, not an oversight. Mitigating it: the data is by construction ≤ 7 days old and reproducible from the clients, and the whole estate is Terraform, so RTO is "apply in a second region and repoint the load balancer" — hours, not minutes. The priced upgrade is a **GCS dual-region bucket with turbo replication** plus a passive Cloud Run revision in the second region behind the same global load balancer. Confirm which region pairs are currently offered before assuming a specific one | Stated RTO/RPO; dual-region + turbo replication as the named upgrade |
 | Someone deletes the lifecycle rule | The most dangerous failure here, because it is silent and it is a compliance breach. Terraform is the only writer; humans do not hold `storage.buckets.update`; a Cloud Asset Inventory check asserts the rule exists; an alert fires on any `storage.buckets.update` audit log entry against those buckets | IaC as sole writer + asset-inventory assertion + audit-log alert |
@@ -326,7 +300,8 @@ and they live in different products with different deletion machinery.
 
 | Surface | What it holds | Purge mechanism |
 |---|---|---|
-| `gs://…-images-landing` | The raw uploads | GCS Object Lifecycle: `{ action: Delete, condition: { age: 7 } }` |
+| `gs://…-api-images-landing` | Raw API uploads; object-finalize processing source | GCS Object Lifecycle: `{ action: Delete, condition: { age: 7 } }` |
+| `gs://…-kafka-images-landing` | Raw images persisted by the Kafka Streams application; no GCS processing notification | The same rule |
 | `gs://…-images-derived` | Processing outputs | The same rule |
 | `image_metadata.image_events` | One row per image | BigQuery **partition expiration** of 7 days on a table partitioned by `DATE(ingested_at)` |
 
@@ -343,7 +318,8 @@ Three details that matter:
   day depending on when the partition boundary falls. If 7 days is a hard compliance ceiling
   rather than a target, set the expiration to 6 days, or add a scheduled `DELETE` for the tail.
 - **The other surfaces that quietly hold image identifiers** also need bounding, or "purged from
-  the environment" is not true: the Kafka topic (retention 24 h — it only holds pointers),
+  the environment" is not true: Kafka input retention (short and explicitly bounded), the
+  `image-landed` topic (24 h),
   Pub/Sub subscription retention, and Cloud Logging buckets, whose request logs contain object
   paths. Set log bucket retention to 7 days or less for the logs that carry them.
 

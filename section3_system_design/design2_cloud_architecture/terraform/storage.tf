@@ -1,9 +1,10 @@
-# The two image buckets from architecture.md §6. Bucket names are globally unique across all of
+# The API landing and derived buckets from architecture.md §6. The Kafka landing bucket belongs
+# to the explicitly out-of-scope Kafka/GKE path documented in terraform/README.md. Bucket names are globally unique across all of
 # GCS, so they are derived from project_id rather than left to chance collisions with name_prefix
 # alone.
 
 resource "google_storage_bucket" "images_landing" {
-  name     = "${var.project_id}-${var.name_prefix}-images-landing"
+  name     = "${var.project_id}-${var.name_prefix}-api-images-landing"
   location = var.region
   project  = var.project_id
 

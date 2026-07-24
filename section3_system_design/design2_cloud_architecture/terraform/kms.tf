@@ -2,8 +2,8 @@
 # README.md §6: "The key lifecycle belongs to the company. The key can be rotated, disabled or
 # destroyed independently of Google ... it gives the 7-day purge a hard backstop."
 #
-# NOT covered here: CMEK on the GKE broker Persistent Disks (README.md §6 also names these).
-# The Kafka/GKE/Strimzi stack is out of scope for this Terraform deliverable — see
+# NOT covered here: CMEK on Kafka Streams state volumes or supported managed Kafka storage.
+# The Kafka Streams/GKE/managed Kafka path is out of scope for this Terraform subset — see
 # terraform/README.md "What this does and does not do".
 
 data "google_project" "current" {

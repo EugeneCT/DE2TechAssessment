@@ -34,15 +34,15 @@ resource "google_bigquery_table" "image_events" {
 
   clustering = ["source", "content_type"]
 
-  # Mirrors the claim-check pointer message (architecture.md §3.1) plus the fields the processor
+  # Mirrors the canonical post-landing event (architecture.md §3.1) plus the fields the processor
   # adds after enrichment (dimensions, EXIF, derived URI, processing duration).
   schema = jsonencode([
-    { name = "event_id", type = "STRING", mode = "REQUIRED", description = "UUID from the claim-check pointer message." },
+    { name = "event_id", type = "STRING", mode = "REQUIRED", description = "Stable UUID from either ingestion route." },
     { name = "ingested_at", type = "TIMESTAMP", mode = "REQUIRED", description = "Partitioning column: when the row was written." },
     { name = "captured_at", type = "TIMESTAMP", mode = "NULLABLE", description = "When the source client captured the image." },
     { name = "source", type = "STRING", mode = "REQUIRED", description = "'upload-api' or 'kafka-web-app'. Clustering column." },
     { name = "tenant_id", type = "STRING", mode = "NULLABLE", description = "Policy-tagged in a real deployment: identifies the uploading tenant. See views.tf note." },
-    { name = "gcs_uri_landing", type = "STRING", mode = "REQUIRED", description = "Source object in images-landing." },
+    { name = "gcs_uri_landing", type = "STRING", mode = "REQUIRED", description = "Source object in the API or Kafka landing bucket." },
     { name = "gcs_uri_derived", type = "STRING", mode = "NULLABLE", description = "Output object in images-derived; null until processing completes." },
     { name = "generation", type = "INT64", mode = "REQUIRED", description = "GCS object generation; half of the idempotency key with sha256." },
     { name = "sha256", type = "STRING", mode = "REQUIRED", description = "Content hash; the other half of the idempotency key." },

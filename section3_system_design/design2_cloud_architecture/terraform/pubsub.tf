@@ -5,8 +5,8 @@
 # most security-relevant edge in the design (architecture.md §4, step 8: "the processor can
 # require roles/run.invoker and reject anything that is not Pub/Sub") undemonstrated.
 #
-# NOT covered here: the Kafka -> Pub/Sub bridge (Kafka Connect / the pubsub-group-kafka-connector,
-# architecture.md §3.2) — that is part of the out-of-scope GKE/Strimzi stack (see kms.tf header).
+# NOT covered here: the Java Kafka Streams application's direct publish path to Pub/Sub
+# (architecture.md §3.2) — that is part of the out-of-scope GKE/managed Kafka path.
 # Both ingest paths converge on the image_events topic created below; only the GCS-notification
 # producer side is wired up here.
 

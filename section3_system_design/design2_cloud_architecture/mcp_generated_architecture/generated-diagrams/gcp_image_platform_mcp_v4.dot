@@ -1,0 +1,387 @@
+digraph "Google Cloud Image Processing Platform" {
+	graph [bb="0,0,3216,574",
+		bgcolor=white,
+		fontcolor="#2D3436",
+		fontname=Arial,
+		fontsize=16,
+		label="Google Cloud Image Processing Platform",
+		lheight=0.25,
+		lp="1608,13",
+		lwidth=4.14,
+		nodesep=0.55,
+		pad=0.35,
+		rankdir=LR,
+		ranksep=0.95,
+		ratio=compress,
+		size="16,9!",
+		splines=ortho
+	];
+	node [fixedsize=true,
+		fontcolor="#2D3436",
+		fontname=Arial,
+		fontsize=11,
+		height=1.4,
+		imagescale=true,
+		label="\N",
+		labelloc=b,
+		shape=box,
+		style=rounded,
+		width=1.4
+	];
+	edge [color="#7B8894",
+		fontname=Arial,
+		fontsize=9
+	];
+	subgraph "cluster_ROUTE A - INTERACTIVE API UPLOAD" {
+		graph [bb="1116,334,2036,566",
+			bgcolor="#E8F0FE",
+			color="#4285F4",
+			fontcolor="#174EA6",
+			fontname="Sans-Serif",
+			fontsize=13,
+			label="ROUTE A - INTERACTIVE API UPLOAD",
+			labeljust=l,
+			lheight=0.19,
+			lp="1244.5,555",
+			lwidth=3.35,
+			pencolor="#AEB6BE",
+			rankdir=LR,
+			shape=box,
+			style=rounded
+		];
+		"937d27ab5b71411e8dff40b7894b5b4b"	[height=2.3056,
+			image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/gcp/network/load-balancing.png",
+			label="Google Cloud Load Balancing
++ Cloud Armor WAF",
+			pos="1174.5,439",
+			shape=none,
+			width=1.4028];
+		b0655cfcaea04da5b0dc14390a93d09c	[height=2.6944,
+			image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/gcp/compute/run.png",
+			label="Google Cloud Run
+Upload API
+JWT + signed URL",
+			pos="1650.5,439",
+			shape=none,
+			width=1.4028];
+		"937d27ab5b71411e8dff40b7894b5b4b" -> b0655cfcaea04da5b0dc14390a93d09c	[dir=forward,
+			fontcolor="#2D3436",
+			fontname="Sans-Serif",
+			fontsize=13,
+			pos="e,1599.9,439 1225.4,439 1225.4,439 1589.9,439 1589.9,439"];
+		"2d4fc6d638234632b484d3cd7ce9a8bf"	[height=2.6944,
+			image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/gcp/storage/storage.png",
+			label="Google Cloud Storage
+API landing bucket
+7-day deletion rule",
+			pos="1977.5,439",
+			shape=none,
+			width=1.4028];
+		b0655cfcaea04da5b0dc14390a93d09c -> "2d4fc6d638234632b484d3cd7ce9a8bf"	[color="#174EA6",
+			dir=forward,
+			fontcolor="#2D3436",
+			fontname="Sans-Serif",
+			fontsize=13,
+			label="A2 signed direct upload",
+			lp="1814,446",
+			pos="e,1926.9,439 1701.2,439 1701.2,439 1916.9,439 1916.9,439"];
+	}
+	subgraph "cluster_ROUTE B - KAFKA STREAM INGESTION" {
+		graph [bb="264,57,2044,326",
+			bgcolor="#FFF8E7",
+			color="#F9AB00",
+			fontcolor="#B06000",
+			fontname="Sans-Serif",
+			fontsize=13,
+			label="ROUTE B - KAFKA STREAM INGESTION",
+			labeljust=l,
+			lheight=0.19,
+			lp="397,315",
+			lwidth=3.47,
+			pencolor="#AEB6BE",
+			rankdir=LR,
+			shape=box,
+			style=rounded
+		];
+		subgraph "cluster_GOOGLE-MANAGED KAFKA INFRASTRUCTURE" {
+			graph [bb="272,65,560,296",
+				bgcolor="#FEF7E0",
+				color="#F9AB00",
+				fontcolor="#B06000",
+				fontname="Sans-Serif",
+				fontsize=12,
+				label="GOOGLE-MANAGED KAFKA INFRASTRUCTURE",
+				labeljust=l,
+				lheight=0.18,
+				lp="416,285.5",
+				lwidth=3.78,
+				pencolor="#AEB6BE",
+				rankdir=LR,
+				shape=box,
+				style="rounded,dashed"
+			];
+			"958bde765bd645d480e57e1ccf338056"	[height=2.6944,
+				image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/onprem/queue/kafka.png",
+				label="Google Cloud Managed Service
+for Apache Kafka
+raw-images input topic",
+				pos="415.5,170",
+				shape=none,
+				width=1.4028];
+		}
+		subgraph "cluster_COMPANY-MANAGED APPLICATION" {
+			graph [bb="710,65,934,296",
+				bgcolor="#E8F0FE",
+				color="#4285F4",
+				fontcolor="#174EA6",
+				fontname="Sans-Serif",
+				fontsize=12,
+				label="COMPANY-MANAGED APPLICATION",
+				labeljust=l,
+				lheight=0.18,
+				lp="822,285.5",
+				lwidth=2.89,
+				pencolor="#AEB6BE",
+				rankdir=LR,
+				shape=box,
+				style=rounded
+			];
+			"9c0d14375ccb4da3b08bcde3a7467077"	[height=2.6944,
+				image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/gcp/compute/kubernetes-engine.png",
+				label="Google Kubernetes Engine (GKE)
+Java Kafka Streams application
+regional, 3 zones",
+				pos="821.5,170",
+				shape=none,
+				width=1.4028];
+		}
+		subgraph "cluster_GOOGLE-MANAGED EVENT INTEGRATION" {
+			graph [bb="1592,65,2036,296",
+				bgcolor="#FEF7E0",
+				color="#F9AB00",
+				fontcolor="#B06000",
+				fontname="Sans-Serif",
+				fontsize=12,
+				label="GOOGLE-MANAGED EVENT INTEGRATION",
+				labeljust=l,
+				lheight=0.18,
+				lp="1723.5,285.5",
+				lwidth=3.43,
+				pencolor="#AEB6BE",
+				rankdir=LR,
+				shape=box,
+				style="rounded,dashed"
+			];
+			"15ec64475c69410cb4a4789a97dd496f"	[height=2.6944,
+				image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/onprem/queue/kafka.png",
+				label="Google Cloud Managed Service
+for Apache Kafka
+image-landed output topic",
+				pos="1650.5,170",
+				shape=none,
+				width=1.4028];
+			"6141498444ce48db84c5b2b8058fcdcf"	[height=2.3056,
+				image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/onprem/queue/kafka.png",
+				label="Google Managed Kafka Connect
+Pub/Sub Sink connector",
+				pos="1977.5,180",
+				shape=none,
+				width=1.4028];
+			"15ec64475c69410cb4a4789a97dd496f" -> "6141498444ce48db84c5b2b8058fcdcf"	[dir=forward,
+				fontcolor="#2D3436",
+				fontname="Sans-Serif",
+				fontsize=13,
+				label="B5 consume event",
+				lp="1814,180",
+				pos="e,1926.9,180 1701.2,180 1701.2,180 1916.9,180 1916.9,180"];
+		}
+		"958bde765bd645d480e57e1ccf338056" -> "9c0d14375ccb4da3b08bcde3a7467077"	[dir=forward,
+			fontcolor="#2D3436",
+			fontname="Sans-Serif",
+			fontsize=13,
+			label="B2 consume",
+			lp="635,177",
+			pos="e,770.9,170 466.1,170 466.1,170 760.9,170 760.9,170"];
+		"2a813cea0e9140bcb3ac086f5e8db395"	[height=2.6944,
+			image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/gcp/storage/storage.png",
+			label="Google Cloud Storage
+Kafka landing bucket
+7-day deletion rule",
+			pos="1174.5,170",
+			shape=none,
+			width=1.4028];
+		"9c0d14375ccb4da3b08bcde3a7467077" -> "2a813cea0e9140bcb3ac086f5e8db395"	[dir=forward,
+			fontcolor="#2D3436",
+			fontname="Sans-Serif",
+			fontsize=13,
+			label="B3 persist image",
+			lp="1029,177",
+			pos="e,1123.7,170 872.08,170 872.08,170 1113.7,170 1113.7,170"];
+		"2a813cea0e9140bcb3ac086f5e8db395" -> "15ec64475c69410cb4a4789a97dd496f"	[dir=forward,
+			fontcolor="#2D3436",
+			fontname="Sans-Serif",
+			fontsize=13,
+			label="B4 after successful write, app publishes event",
+			lp="1412.5,177",
+			pos="e,1599.9,170 1225.4,170 1225.4,170 1589.9,170 1589.9,170",
+			style=dashed];
+	}
+	subgraph "cluster_SHARED PROCESSING" {
+		graph [bb="2245,156,2601,388",
+			bgcolor="#F3E8FD",
+			color="#9334E6",
+			fontcolor="#681DA8",
+			fontname="Sans-Serif",
+			fontsize=13,
+			label="SHARED PROCESSING",
+			labeljust=l,
+			lheight=0.19,
+			lp="2324.5,377",
+			lwidth=1.99,
+			pencolor="#AEB6BE",
+			rankdir=LR,
+			shape=box,
+			style=rounded
+		];
+		"1b5dba0cf44d4764abf31153368afb49"	[height=2.6944,
+			image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/gcp/analytics/pubsub.png",
+			label="Google Cloud Pub/Sub
+image-processing-events
+retry + dead-letter policy",
+			pos="2303.5,261",
+			shape=none,
+			width=1.4028];
+		"4c9ea1c0095e418da0ecade939bfe842"	[height=2.6944,
+			image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/gcp/compute/run.png",
+			label="Google Cloud Run
+Image Processor
+OIDC + autoscaling",
+			pos="2542.5,261",
+			shape=none,
+			width=1.4028];
+		"1b5dba0cf44d4764abf31153368afb49" -> "4c9ea1c0095e418da0ecade939bfe842"	[dir=forward,
+			fontcolor="#2D3436",
+			fontname="Sans-Serif",
+			fontsize=13,
+			label="OIDC push",
+			lp="2423,268",
+			pos="e,2491.9,261 2354.2,261 2354.2,261 2481.9,261 2481.9,261"];
+	}
+	subgraph "cluster_STORAGE AND BUSINESS INTELLIGENCE" {
+		graph [bb="2767,34,3054,500",
+			bgcolor="#E6F4EA",
+			color="#34A853",
+			fontcolor="#137333",
+			fontname="Sans-Serif",
+			fontsize=13,
+			label="STORAGE AND BUSINESS INTELLIGENCE",
+			labeljust=l,
+			lheight=0.19,
+			lp="2907,489",
+			lwidth=3.67,
+			pencolor="#AEB6BE",
+			rankdir=LR,
+			shape=box,
+			style=rounded
+		];
+		"6a37b95af46f43609ca85ce90825c4e1"	[height=2.6944,
+			image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/gcp/storage/storage.png",
+			label="Google Cloud Storage
+Derived images
+7-day deletion rule",
+			pos="2825.5,373",
+			shape=none,
+			width=1.4028];
+		"464a2ef2a73e4989bdd6fe034f4d7f45"	[height=2.6944,
+			image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/gcp/analytics/bigquery.png",
+			label="Google BigQuery
+Image metadata
+7-day partition expiry",
+			pos="2825.5,139",
+			shape=none,
+			width=1.4028];
+		"8be5c4f353fd4f9ebcd6448999a41c19"	[height=2.3056,
+			image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/gcp/analytics/looker.png",
+			label="Google Looker Studio
+Business intelligence dashboards",
+			pos="2995.5,139",
+			shape=none,
+			width=1.4028];
+		"464a2ef2a73e4989bdd6fe034f4d7f45" -> "8be5c4f353fd4f9ebcd6448999a41c19"	[dir=forward,
+			fontcolor="#2D3436",
+			fontname="Sans-Serif",
+			fontsize=13,
+			pos="e,2944.9,139 2876,139 2876,139 2934.9,139 2934.9,139"];
+	}
+	"9334b8478d0c4dec832ef681513296ba"	[height=2.3056,
+		image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/aws/general/user.png",
+		label="Web Application A
+User / browser",
+		pos="821.5,439",
+		shape=none,
+		width=1.4028];
+	"9334b8478d0c4dec832ef681513296ba" -> "937d27ab5b71411e8dff40b7894b5b4b"	[dir=forward,
+		fontcolor="#2D3436",
+		fontname="Sans-Serif",
+		fontsize=13,
+		label="A1 request upload",
+		lp="1029,446",
+		pos="e,1123.7,439 872.08,439 872.08,439 1113.7,439 1113.7,439"];
+	"14a1a65bee184cfebd8688a556f483e3"	[height=2.6944,
+		image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/onprem/compute/server.png",
+		label="External Image Service
+Kafka producer
+(out of scope)",
+		pos="50.5,170",
+		shape=none,
+		width=1.4028];
+	"14a1a65bee184cfebd8688a556f483e3" -> "958bde765bd645d480e57e1ccf338056"	[color="#174EA6",
+		dir=forward,
+		fontcolor="#2D3436",
+		fontname="Sans-Serif",
+		fontsize=13,
+		label="B1 image record",
+		lp="190.5,177",
+		pos="e,364.89,170 101.25,170 101.25,170 354.89,170 354.89,170"];
+	"2d4fc6d638234632b484d3cd7ce9a8bf" -> "1b5dba0cf44d4764abf31153368afb49"	[dir=forward,
+		fontcolor="#2D3436",
+		fontname="Sans-Serif",
+		fontsize=13,
+		label="A3 object-finalize event",
+		lp="2140.5,331",
+		pos="e,2252.8,350 2028.1,350 2028.1,350 2242.8,350 2242.8,350"];
+	"6141498444ce48db84c5b2b8058fcdcf" -> "1b5dba0cf44d4764abf31153368afb49"	[dir=forward,
+		fontcolor="#2D3436",
+		fontname="Sans-Serif",
+		fontsize=13,
+		label="B6 Pub/Sub Sink",
+		lp="2140.5,204",
+		pos="e,2252.8,213.5 2028.1,213.5 2028.1,213.5 2242.8,213.5 2242.8,213.5"];
+	"4c9ea1c0095e418da0ecade939bfe842" -> "6a37b95af46f43609ca85ce90825c4e1"	[color="#174EA6",
+		dir=forward,
+		fontcolor="#2D3436",
+		fontname="Sans-Serif",
+		fontsize=13,
+		label="processed image",
+		lp="2684,302",
+		pos="e,2774.9,317 2593.1,317 2593.1,317 2764.9,317 2764.9,317"];
+	"4c9ea1c0095e418da0ecade939bfe842" -> "464a2ef2a73e4989bdd6fe034f4d7f45"	[dir=forward,
+		fontcolor="#2D3436",
+		fontname="Sans-Serif",
+		fontsize=13,
+		label=metadata,
+		lp="2684,194",
+		pos="e,2774.9,200 2593.1,200 2593.1,200 2764.9,200 2764.9,200"];
+	ccbbaedb4e344d9085395699d236700f	[height=2.3056,
+		image="/home/xear/.cache/uv/archive-v0/pZCyEQfKwqDAyUjz/lib/python3.14/site-packages/resources/aws/general/users.png",
+		label="Company Analysts
+read-only access",
+		pos="3165.5,139",
+		shape=none,
+		width=1.4028];
+	"8be5c4f353fd4f9ebcd6448999a41c19" -> ccbbaedb4e344d9085395699d236700f	[dir=forward,
+		fontcolor="#2D3436",
+		fontname="Sans-Serif",
+		fontsize=13,
+		pos="e,3114.9,139 3046,139 3046,139 3104.9,139 3104.9,139"];
+}

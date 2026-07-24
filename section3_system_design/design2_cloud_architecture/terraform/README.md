@@ -31,16 +31,12 @@ files map onto that design and what running them offline actually proved.
 **Does not:**
 - **Apply, plan, or deploy anything.** No `terraform plan` was run (it needs real provider
   credentials and a real project this environment doesn't have) and no state file exists.
-- **Encode the Kafka/GKE/Strimzi stack.** Ingest path B (architecture.md §3) — the GKE cluster,
-  the Strimzi operator, the Kafka brokers, Kafka Connect, and the Pub/Sub sink connector bridging
-  Kafka into `image-events` — is not in this Terraform. It is a genuinely large additional
-  surface (a GKE cluster, node pools, and Strimzi's own custom resources, which aren't standard
-  Terraform provider resources at all — Strimzi is applied as Kubernetes manifests, typically via
-  the `kubernetes`/`helm` providers or `kubectl`, once a cluster exists). Encoding it credibly
-  would roughly double this deliverable's scope for a task that named KMS, Storage, BigQuery,
-  IAM, Cloud Run and Network as the "cover at minimum" list. Both ingest paths converge on the
-  same `image-events` Pub/Sub topic (`pubsub.tf`), which *is* encoded — only the Kafka side of
-  the bridge is missing.
+- **Encode ingest path B.** The regional GKE cluster, company-managed Java Kafka Streams
+  Deployment, Google Managed Service for Apache Kafka cluster, topics, ACLs, direct
+  application-to-Pub/Sub IAM, lag-based autoscaling and its second external LB/Cloud Armor route are
+  not in this Terraform. Encoding that production surface credibly would roughly double this
+  illustrative subset. Both paths converge on the `image-events` Pub/Sub topic
+  (`pubsub.tf`), which is encoded; only the Kafka side of the bridge is missing.
 - **Encode the external Application Load Balancer + Cloud Armor in front of `upload-api`**
   (README.md §3's chosen ingest path). A global HTTPS LB, backend service, URL map, managed SSL
   certificate and Cloud Armor security policy are a meaningful chunk of config in their own
@@ -58,8 +54,8 @@ files map onto that design and what running them offline actually proved.
   That policy is an org-level singleton created once, outside any single project's Terraform.
   `network.tf`'s perimeter resource is real and guarded by `enable_vpc_service_controls`
   (default `false`) with a `access_context_manager_policy_id` variable for an existing policy.
-- **Encode CMEK on GKE broker Persistent Disks** — named in README.md §6, but GKE itself is out
-  of scope (above), so there is no disk to attach a key to.
+- **Encode CMEK on Kafka Streams state volumes and supported managed Kafka storage** — named in
+  README.md §6, but the GKE and managed Kafka resources are out of scope above.
 
 ## Commands run, verbatim
 
@@ -99,7 +95,7 @@ anywhere in this process.
 | File | Resources (+ data sources) | Concern |
 |---|---|---|
 | `kms.tf` | 6 + 1 data | Key ring, two CMEK keys (storage, BigQuery), service-agent grants, key-admin/data-admin separation |
-| `storage.tf` | 2 | `images-landing`, `images-derived` — UBLA, PAP, CMEK, versioning off, 7-day lifecycle delete |
+| `storage.tf` | 2 | `api-images-landing`, `images-derived` — UBLA, PAP, CMEK, versioning off, 7-day lifecycle delete. `kafka-images-landing` belongs to the out-of-scope Kafka path |
 | `bigquery.tf` | 5 | Metadata dataset + partitioned table (7-day partition expiration), views dataset, authorized view, authorized-view registration |
 | `iam.tf` | 21 | 3 service accounts, 3 custom roles, resource-scoped bindings, group bindings, Workload Identity Federation pool + provider |
 | `pubsub.tf` | 12 | Topic, DLQ topic, GCS notification, push subscription (OIDC), BigQuery subscription, service-agent grants, invoker binding |
@@ -133,7 +129,7 @@ record, in order:
    See `terraform.tfvars.example`.
 5. **The Access Context Manager access policy**, if `enable_vpc_service_controls` is turned on —
    created once at the org level, outside this configuration (see above).
-6. **The GKE/Strimzi Kafka stack and the external LB + Cloud Armor**, both explicitly out of
+6. **The GKE Kafka Streams app, managed Kafka stack and external LB + Cloud Armor**, explicitly out of
    scope here (see above) — a real deployment needs both; this repository does not provide them.
 7. **`terraform plan`, reviewed by a human, then `apply`** — genuinely never run against this
    configuration. The moment a real `project_id` exists, everything above this line stops being
@@ -147,7 +143,7 @@ diagrams:
 
 | Diagram node(s) | File |
 |---|---|
-| `LAND` (`images-landing`), `DERV` (`images-derived`) | `storage.tf` |
+| `APILAND` (`api-images-landing`), `DERV` (`images-derived`) | `storage.tf`; `KAFLAND` is part of the intentionally omitted Kafka path |
 | `TOPIC` (`image-events`), `SUB` (push subscription), `DLQ` (`image-events-dlq`) | `pubsub.tf` |
 | `API` (`upload-api`), `PROC` (`image-processor`) | `run.tf` |
 | `BQ` (`image_metadata.image_events`), `VIEWS` (authorized views) | `bigquery.tf` |
@@ -156,7 +152,7 @@ diagrams:
 | `WIF` (control-plane diagram) | `iam.tf` (the `google_iam_workload_identity_pool*` resources) |
 | The VPC-SC perimeter, private subnet, PSC endpoint (`"...inside a VPC-SC perimeter"` in the
   data-plane diagram's region subgraph label) | `network.tf` |
-| `BRK`, `CON` (Kafka brokers, Kafka Connect) | **Not encoded** — see "What this does and does
+| `BRK`, `KAPP` (managed Kafka and Java Kafka Streams app) | **Not encoded** — see "What this does and does
   not do" |
 | `TF`, `AR` (Terraform itself, Artifact Registry) | Not GCP resources this configuration
   creates — `TF` is this directory; `AR` (Artifact Registry repository) is a small omission not
