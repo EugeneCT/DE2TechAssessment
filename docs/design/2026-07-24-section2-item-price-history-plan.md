@@ -53,7 +53,7 @@ psql_admin() { docker exec -e PGPASSWORD=sales_admin_dev_only section2_database-
 | `section2_database/queries/RESULTS.md` | Re-measured query 1 output | 7 |
 | `section2_database/docs/er-diagram.md` | New entity and relationship | 8 |
 | `assumptions.md` | S2.14 amended; S2.23–S2.25 added; line 529 corrected | 8 |
-| `README.md`, `section2_database/README.md`, `section3_system_design/design1_database_access/README.md` | Table/view counts, query 1 figures, 34-case count | 7, 8 |
+| `README.md`, `section2_database/README.md`, `section3_system_design/design1_database_access/README.md` | Table/view counts, query 1 figures, access-case count (realized: 32) | 7, 8 |
 
 ---
 
@@ -996,7 +996,7 @@ Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
 **Files:**
 - Modify: `section2_database/docs/er-diagram.md`
 - Modify: `assumptions.md`
-- Modify: `section3_system_design/design1_database_access/README.md` (23 → 34)
+- Modify: `section3_system_design/design1_database_access/README.md` (23 → the realized count, which was 32, not the 34 predicted here)
 
 **Interfaces:**
 - Consumes: everything above. This task publishes claims, so every number in it must come from a run already performed.

@@ -428,5 +428,5 @@ pairing carries any evidential weight for or against a price-demand relationship
    equal **99,629,284.31** (up from the pre-`item_prices` **96,915,559.47** — every
    completed line item now carries the price in force at its own sale time instead of
    whatever `items.cost` held at last measurement).
-4. **Determinism.** Row counts (40 / 200 / 706 / 60,000 / 180,504) and both queries'
+4. **Determinism.** Row counts (40 / 200 / 500 / 706 / 60,000 / 180,504) and both queries'
    full output were identical across two independent `docker build --no-cache` runs.

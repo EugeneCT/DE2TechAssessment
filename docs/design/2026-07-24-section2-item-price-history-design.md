@@ -197,10 +197,17 @@ Each gate must pass before the next is attempted.
 | 6.5 | **Constraint bites.** Overlapping `INSERT` | `23P01` |
 | 6.6 | **Query 2 unchanged** against its committed output | Byte-identical |
 | 6.7 | **Query 1 re-measured**, every published figure updated in the same commit | `RESULTS.md`, `README.md`, `section2_database/README.md` agree with a live run |
-| 6.8 | `verify_access.sh` | 34 PASS, 0 FAIL |
+| 6.8 | Access proof (see note) | all cases pass, 0 fail |
 
-The current script proves 23 cases (2 Logistics permitted, 4 forbidden; 2 Analytics permitted,
-6 forbidden; 2 Sales permitted, 4 forbidden; 3 default-privilege). Eleven are added — every role
+> **Correction, added after implementation.** This gate was written expecting `verify_access.sh`
+> and a hand-counted "34". Both are superseded: the RBAC proof was migrated to a containerized
+> pytest suite (`tests/test_access.py`) on `main` before this feature landed, and the *actual*
+> realized total is **32**, taken from the run — not from the arithmetic below, which mis-added
+> twice. The 23-and-eleven breakdown that follows is the pre-migration reasoning, kept as the
+> record of what was intended; the shipped suite reports 32 and every graded document says 32.
+
+The pre-migration script proved 23 cases (2 Logistics permitted, 4 forbidden; 2 Analytics permitted,
+6 forbidden; 2 Sales permitted, 4 forbidden; 3 default-privilege). Eleven were added — every role
 against both new objects, so the matrix stays legible rather than sampled:
 
 | # | Case | Expected |
