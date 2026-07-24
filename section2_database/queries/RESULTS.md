@@ -52,23 +52,27 @@ LIMIT 10;
 ```
  member_id | membership_id | first_name | last_name | total_spent
 -----------+---------------+------------+-----------+-------------
-       510 | Delgado_f68ba | Nichole    | Delgado   |   223287.99
-       577 | Peck_723a2    | Jacqueline | Peck      |   212597.15
-       350 | Valdez_ddc44  | Crystal    | Valdez    |   210525.78
-       502 | Davis_dbcb2   | Erin       | Davis     |   198011.21
-        92 | Moore_6e3b7   | Jessica    | Moore     |   197047.30
-        17 | Hall_b302a    | Arthur     | Hall      |   193844.53
-        63 | Lynch_49515   | Joshua     | Lynch     |   193077.94
-       518 | Fuller_9068b  | Lori       | Fuller    |   192059.51
-       130 | Hunter_c76d0  | Danielle   | Hunter    |   190487.49
-       327 | Ruiz_e89df    | Teresa     | Ruiz      |   190252.13
+       510 | Delgado_f68ba | Nichole    | Delgado   |   213641.43
+       350 | Valdez_ddc44  | Crystal    | Valdez    |   213508.53
+        17 | Hall_b302a    | Arthur     | Hall      |   205330.67
+        48 | Ramirez_5ff32 | Ryan       | Ramirez   |   197878.64
+       534 | Stone_9ab9f   | Christina  | Stone     |   196817.94
+        92 | Moore_6e3b7   | Jessica    | Moore     |   195859.67
+       328 | Mejia_10b0a   | Madison    | Mejia     |   193306.52
+       321 | Wells_5c2c0   | Kelli      | Wells     |   192871.45
+       262 | Burke_a32e6   | Justin     | Burke     |   190980.59
+       704 | Wagner_83f4e  | Kristin    | Wagner    |   190754.83
 (10 rows)
 ```
 
-Every member's total moved compared to the pre-`item_prices` figures (historical orders
-now carry the price in force at their own `transacted_at`, not today's catalogue
-price); ranks 7-9 also reshuffled: `Lynch_49515` moved ahead of `Fuller_9068b`, and
-`Hunter_c76d0` entered the top 10 in place of `Wagner_83f4e`, which dropped out.
+The SQL is unchanged; these totals reflect the seed as it now stands. Two things moved
+them. Historical orders carry the price in force at their own `transacted_at` rather
+than today's catalogue price (`item_prices`), and the seed now stamps `completed_at` on
+refunded transactions as well as completed ones — a refunded order *was* completed
+before it was refunded. That second change adds a `random()` draw for the 5% refunded
+slice, which shifts every later draw in the fixed `setseed(0.42)` stream, so per-line
+quantities differ from earlier published figures. Row counts, the status mix and the
+price snapshots are unaffected, because those draws all precede the shifted one.
 
 ### EXPLAIN (ANALYZE, BUFFERS) — as the schema now stands (provisional index dropped)
 
@@ -161,8 +165,9 @@ buffer count are identical either way, and the two timing ranges overlap enough
 
 ## Query 2 — top 3 most frequently bought items
 
-File: `02_top_3_most_frequently_bought_items.sql`. Governing assumption: S2.8 (units
-sold is the ranking measure; order count reported alongside, not used for sorting).
+File: `02_top_3_most_frequently_bought_items.sql`. Governing assumptions: S2.8 (units
+sold is the ranking measure; order count reported alongside, not used for sorting) and
+S2.12 (only completed transactions count as bought).
 
 ```sql
 SELECT
@@ -172,6 +177,9 @@ SELECT
     SUM(ti.quantity)                       AS units_sold,
     COUNT(DISTINCT ti.transaction_id)      AS order_count
 FROM transaction_items ti
+JOIN transactions t
+    ON t.transaction_id = ti.transaction_id
+   AND t.status = 'completed'
 JOIN items i
     ON i.item_id = ti.item_id
 GROUP BY i.item_id, i.sku, i.item_name
@@ -179,96 +187,101 @@ ORDER BY units_sold DESC
 LIMIT 3;
 ```
 
+The `transactions` join restricts the count to completed sales, matching the rule
+query 1 already applied (S2.12): a pending, cancelled or refunded order is not an item
+someone bought. Without it the ranking counts baskets that never converted, since
+`transaction_items` keeps its rows whatever the owning transaction's status.
+
 ### Actual output (3 rows)
 
 ```
  item_id |    sku    |       item_name        | units_sold | order_count
 ---------+-----------+------------------------+------------+-------------
-     110 | SKU-00110 | Drift Running Shoe 210 |       2951 |         955
-     148 | SKU-00148 | Ember Wrench Set 248   |       2930 |         957
-     186 | SKU-00186 | Halo Drill 286         |       2926 |         965
+     105 | SKU-00105 | Pulse Vacuum 205       |       2080 |         676
+      58 | SKU-00058 | Meridian Mouse 158     |       2071 |         672
+     110 | SKU-00110 | Drift Running Shoe 210 |       2069 |         681
 (3 rows)
 ```
 
-Note the two measures do not rank identically (item 186 has the *most* distinct
-orders of the three but the *fewest* units) — exactly the ambiguity S2.8 flags,
-visible instead of hidden.
+The two measures still do not rank identically — item 110 has the *most* distinct
+orders of the three but the *fewest* units, exactly the ambiguity S2.8 flags, visible
+instead of hidden.
 
 ### EXPLAIN (ANALYZE, BUFFERS) — as the schema now stands
 
 ```
- Limit  (cost=27127.58..27127.58 rows=3 width=53) (actual time=129.533..129.535 rows=3 loops=1)
-   Buffers: shared hit=144597 read=793 dirtied=1
-   ->  Sort  (cost=27127.58..27128.08 rows=200 width=53) (actual time=129.531..129.533 rows=3 loops=1)
+ Limit  (cost=22644.43..22644.44 rows=3 width=53) (actual time=214.864..214.871 rows=3 loops=1)
+   Buffers: shared hit=2404, temp read=971 written=974
+   ->  Sort  (cost=22644.43..22644.93 rows=200 width=53) (actual time=214.863..214.868 rows=3 loops=1)
          Sort Key: (sum(ti.quantity)) DESC
          Sort Method: top-N heapsort  Memory: 25kB
-         Buffers: shared hit=144597 read=793 dirtied=1
-         ->  GroupAggregate  (cost=118.11..27124.99 rows=200 width=53) (actual time=3.489..129.443 rows=200 loops=1)
+         Buffers: shared hit=2404, temp read=971 written=974
+         ->  GroupAggregate  (cost=21372.76..22641.84 rows=200 width=53) (actual time=186.331..214.778 rows=200 loops=1)
                Group Key: i.item_id
-               Buffers: shared hit=144594 read=793 dirtied=1
-               ->  Incremental Sort  (cost=118.11..25769.21 rows=180504 width=49) (actual time=2.666..115.154 rows=180504 loops=1)
+               Buffers: shared hit=2401, temp read=971 written=974
+               ->  Sort  (cost=21372.76..21689.53 rows=126708 width=49) (actual time=186.122..202.862 rows=126126 loops=1)
                      Sort Key: i.item_id, ti.transaction_id
-                     Presorted Key: i.item_id
-                     Full-sort Groups: 200  Sort Method: quicksort  Average Memory: 30kB  Peak Memory: 30kB
-                     Pre-sorted Groups: 200  Sort Method: quicksort  Average Memory: 93kB  Peak Memory: 93kB
-                     Buffers: shared hit=144594 read=793 dirtied=1
-                     ->  Nested Loop  (cost=0.56..14648.14 rows=180504 width=49) (actual time=0.029..86.280 rows=180504 loops=1)
-                           Buffers: shared hit=144594 read=793 dirtied=1
-                           ->  Index Scan using items_pkey on items i  (cost=0.14..17.97 rows=200 width=37) (actual time=0.013..0.138 rows=200 loops=1)
-                                 Buffers: shared hit=23 dirtied=1
-                           ->  Index Scan using idx_transaction_items_item_id on transaction_items ti  (cost=0.42..64.12 rows=903 width=20) (actual time=0.016..0.354 rows=903 loops=200)
-                                 Index Cond: (item_id = i.item_id)
-                                 Buffers: shared hit=144571 read=793
- Planning Time: 0.916 ms
- Execution Time: 129.648 ms
+                     Sort Method: external merge  Disk: 7768kB
+                     Buffers: shared hit=2401, temp read=971 written=974
+                     ->  Hash Join  (cost=1820.97..6300.53 rows=126708 width=49) (actual time=11.827..73.346 rows=126126 loops=1)
+                           Hash Cond: (ti.item_id = i.item_id)
+                           Buffers: shared hit=2401
+                           ->  Hash Join  (cost=1813.47..5953.37 rows=126708 width=20) (actual time=11.725..56.399 rows=126126 loops=1)
+                                 Hash Cond: (ti.transaction_id = t.transaction_id)
+                                 Buffers: shared hit=2398
+                                 ->  Seq Scan on transaction_items ti  (cost=0.00..3666.04 rows=180504 width=20) (actual time=0.002..11.620 rows=180504 loops=1)
+                                       Buffers: shared hit=1861
+                                 ->  Hash  (cost=1287.00..1287.00 rows=42118 width=8) (actual time=11.257..11.258 rows=41970 loops=1)
+                                       Buckets: 65536  Batches: 1  Memory Usage: 2152kB
+                                       Buffers: shared hit=537
+                                       ->  Seq Scan on transactions t  (cost=0.00..1287.00 rows=42118 width=8) (actual time=0.023..5.616 rows=41970 loops=1)
+                                             Filter: (status = 'completed'::text)
+                                             Rows Removed by Filter: 18030
+                                             Buffers: shared hit=537
+                           ->  Hash  (cost=5.00..5.00 rows=200 width=37) (actual time=0.058..0.059 rows=200 loops=1)
+                                 Buckets: 1024  Batches: 1  Memory Usage: 22kB
+                                 Buffers: shared hit=3
+                                 ->  Seq Scan on items i  (cost=0.00..5.00 rows=200 width=37) (actual time=0.007..0.022 rows=200 loops=1)
+                                       Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=292
+ Planning Time: 1.124 ms
+ Execution Time: 219.061 ms
 ```
 
-**Plain-language reading.** This is **not** the index-only scan the original DDL
-comment promised. The query needs `transaction_id` (for `COUNT(DISTINCT
-transaction_id)`), and `idx_transaction_items_item_id` only carries `item_id` +
-`quantity` — so every probe visits the heap. Instead, the planner runs a **Nested
-Loop**: for each of the 200 items (via `items_pkey`), probe
-`idx_transaction_items_item_id` for that item's ~903 rows, feeding an **Incremental
-Sort** (the index already hands rows in `item_id` order, so only the `transaction_id`
-ordering within each group needs sorting) into the `GroupAggregate`. The buffer count
-looks alarming (144,597) but these are almost all `shared hit` cache pages revisited
-across the 200 nested-loop iterations, not disk reads.
+**Plain-language reading.** The `transactions` join changed the plan's shape
+entirely. The planner no longer walks `items` probing an index per item; it hash-joins
+`transaction_items` to the 41,970 completed `transactions`, hash-joins that to `items`,
+then sorts the surviving 126,126 rows by `(item_id, transaction_id)` for the
+`COUNT(DISTINCT ...)`. That sort exceeds `work_mem` (4MB) and spills ~7.8MB to a temp
+file, visible as `temp read=971 written=974`.
 
 ### Index measurement — `idx_transaction_items_item_id`
 
-Tested the same way: dropped inside a transaction, query re-run, rolled back.
-Re-verified in this task (index still present in the live schema — it was kept, not
-dropped):
+**This index is no longer used by query 2. The measurement below supersedes the earlier
+one.** When query 2 counted every line item regardless of status, the planner chose a
+Nested Loop that probed this index once per item, and dropping it cost ~40-55% in
+execution time. The completed-only join removed that plan: against a selective filter
+on `transactions`, one hash join over a sequential scan beats 200 index probes, so the
+index is simply not selected.
 
-| | plan | buffers | execution time |
-|---|---|---|---|
-| With the index | Nested Loop → Index Scan (`idx_transaction_items_item_id`) → Incremental Sort → GroupAggregate | shared hit=145,397 | 127.9-138.7ms (3 runs) |
-| Without the index | Seq Scan → Hash Join → **external merge Sort (disk: 11,112kB)** → GroupAggregate | shared hit=1,867, **temp read=1,389 written=1,393** | 205.5-225.6ms (3 runs) |
+Re-measured the same way — dropped inside a transaction, query re-run, rolled back:
 
-The with-index buffer count this run (145,397, all shared-buffer-cache hits, no disk
-`read`) differs cosmetically from the previously published 144,597 shared hit + 793
-read + 1 dirtied (≈145,391 pages touched, some cold): the total pages touched is
-within 6 of the earlier run, and the earlier run's `read`/`dirtied` lines were
-explicitly flagged above as appearing "on some runs and not others" depending on what
-was already cache-resident — exactly what happened here. The without-index numbers
-(shared hit=1,867, temp read=1,389, written=1,393, 11,112kB spilled to disk) are
-byte-identical to the previously published measurement.
+| | plan | execution time |
+|---|---|---|
+| With the index | Hash Join -> Hash Join -> external merge Sort (disk 7,768kB) -> GroupAggregate | 177.4-182.3ms (3 runs) |
+| Without the index | **identical plan** | 185.0ms |
 
-Without the index, the required `(item_id, transaction_id)` sort of all 180,504 rows
-exceeds `work_mem` (4MB) and spills ~11MB to a temp file on disk — visibly present as
-`temp read`/`written` buffers, absent from the with-index plan. That external sort is
-the reason execution time is ~48-76% *slower* without the index this run (previously
-measured ~40-55%; the exact percentage moves with host load between sessions, but the
-disk-spill size and buffer counts driving the conclusion did not move), even though
-its raw shared-buffer-hit count is far lower: shared-buffer hits are cache reads
-(fast); temp disk I/O is not.
+`EXPLAIN` on the current query mentions `idx_transaction_items_item_id` zero times, and
+dropping it changes neither the plan nor the timing beyond run-to-run noise.
 
-**Decision: KEEP, but the DDL comment was wrong and has been corrected.** The index
-does not produce an index-only scan for this query (it can't — `transaction_id` isn't
-in it) but it demonstrably changes the plan and measurably reduces execution time by
-avoiding a disk-spilling sort. `01_schema.sql`'s comment on
-`idx_transaction_items_item_id` now describes this actual mechanism instead of the
-originally-assumed index-only-scan behaviour.
+**Status: the justification recorded here no longer holds.** By the standard this
+document already applied to `idx_transaction_items_txn_covering` — an index the planner
+never selects costs write throughput and storage while buying nothing — this index no
+longer earns its place through query 2. It is left in place pending an explicit
+decision rather than dropped as a side effect of a documentation pass, and
+`01_schema.sql`'s comment has been corrected so it no longer describes a plan that does
+not occur.
 
 ---
 
@@ -344,29 +357,28 @@ LIMIT 20;
 ### Actual output (20 rows)
 
 ```
- item_id |    sku    |        item_name        | old_price | new_price | price_change_pct | units_before | units_after | units_change_pct
+ item_id |    sku    |        item_name        | old_price | new_price | price_change_pct | units_before | units_after | units_change_pct 
 ---------+-----------+-------------------------+-----------+-----------+------------------+--------------+-------------+------------------
-     135 | SKU-00135 | Fable Camera 235        |    257.36 |    216.00 |            -16.1 |          171 |         285 |             66.7
-     143 | SKU-00143 | Vertex Kettle 243       |    442.43 |    498.91 |             12.8 |          158 |         261 |             65.2
-     115 | SKU-00115 | Fable Camera 215        |    351.75 |    393.96 |             12.0 |          187 |         286 |             52.9
-     182 | SKU-00182 | Nimbus Toaster 282      |     23.16 |     19.44 |            -16.1 |          188 |         286 |             52.1
-       6 | SKU-00006 | Halo Drill 106          |    178.51 |    149.82 |            -16.1 |          184 |         268 |             45.7
-      33 | SKU-00033 | Orbit Headphones 133    |    442.82 |    495.96 |             12.0 |          196 |         284 |             44.9
-       7 | SKU-00007 | Nova Hammer 107         |    381.92 |    430.68 |             12.8 |          178 |         256 |             43.8
-     163 | SKU-00163 | Vertex Kettle 263       |    118.51 |    132.73 |             12.0 |          197 |         280 |             42.1
-     143 | SKU-00143 | Vertex Kettle 243       |    470.67 |    527.15 |             12.0 |          264 |         156 |            -40.9
-      91 | SKU-00091 | Cascade Jacket 191      |     16.02 |     13.44 |            -16.1 |          202 |         282 |             39.6
-      41 | SKU-00041 | Aurora Blender 141      |     49.11 |     55.00 |             12.0 |          209 |         290 |             38.8
-      27 | SKU-00027 | Nova Hammer 127         |    309.34 |    348.82 |             12.8 |          196 |         271 |             38.3
-     131 | SKU-00131 | Cascade Jacket 231      |     44.48 |     49.82 |             12.0 |          193 |         264 |             36.8
-      78 | SKU-00078 | Meridian Mouse 178      |     97.00 |    108.64 |             12.0 |          191 |         261 |             36.6
-      89 | SKU-00089 | Quartz Backpack 189     |     53.14 |     59.52 |             12.0 |          186 |         253 |             36.0
-     149 | SKU-00149 | Quartz Backpack 249     |     46.52 |     52.10 |             12.0 |          169 |         229 |             35.5
-      67 | SKU-00067 | Nova Hammer 167         |     90.95 |    101.86 |             12.0 |          192 |         260 |             35.4
-     110 | SKU-00110 | Drift Running Shoe 210  |    229.67 |    257.23 |             12.0 |          314 |         206 |            -34.4
-      87 | SKU-00087 | Nova Hammer 187         |    108.46 |     91.03 |            -16.1 |          260 |         176 |            -32.3
-     139 | SKU-00139 | Solace Office Chair 239 |    186.28 |    210.06 |             12.8 |          192 |         254 |             32.3
-(20 rows)
+     143 | SKU-00143 | Vertex Kettle 243       |    442.43 |    498.91 |             12.8 |          165 |         269 |             63.0
+      27 | SKU-00027 | Nova Hammer 127         |    309.34 |    348.82 |             12.8 |          184 |         272 |             47.8
+     187 | SKU-00187 | Nova Hammer 287         |    388.21 |    437.77 |             12.8 |          175 |         253 |             44.6
+     115 | SKU-00115 | Fable Camera 215        |    351.75 |    393.96 |             12.0 |          187 |         268 |             43.3
+     182 | SKU-00182 | Nimbus Toaster 282      |     23.16 |     19.44 |            -16.1 |          194 |         276 |             42.3
+      78 | SKU-00078 | Meridian Mouse 178      |    108.64 |     91.18 |            -16.1 |          198 |         281 |             41.9
+      18 | SKU-00018 | Meridian Mouse 118      |     58.48 |     65.50 |             12.0 |          198 |         279 |             40.9
+      55 | SKU-00055 | Fable Camera 155        |    518.18 |    434.90 |            -16.1 |          194 |         271 |             39.7
+       7 | SKU-00007 | Nova Hammer 107         |    381.92 |    430.68 |             12.8 |          196 |         273 |             39.3
+     143 | SKU-00143 | Vertex Kettle 243       |    470.67 |    527.15 |             12.0 |          276 |         168 |            -39.1
+       1 | SKU-00001 | Aurora Blender 101      |    184.42 |    206.55 |             12.0 |          279 |         170 |            -39.1
+      99 | SKU-00099 | Solace Office Chair 199 |     31.14 |     34.88 |             12.0 |          265 |         165 |            -37.7
+     110 | SKU-00110 | Drift Running Shoe 210  |    229.67 |    257.23 |             12.0 |          321 |         201 |            -37.4
+      26 | SKU-00026 | Halo Drill 126          |    184.24 |    154.63 |            -16.1 |          306 |         192 |            -37.3
+      67 | SKU-00067 | Nova Hammer 167         |     90.95 |    101.86 |             12.0 |          171 |         234 |             36.8
+      42 | SKU-00042 | Nimbus Toaster 142      |    253.95 |    284.42 |             12.0 |          210 |         287 |             36.7
+     195 | SKU-00195 | Fable Camera 295        |    245.44 |    205.99 |            -16.1 |          178 |         241 |             35.4
+      15 | SKU-00015 | Fable Camera 115        |    325.44 |    364.49 |             12.0 |          295 |         191 |            -35.3
+      59 | SKU-00059 | Solace Office Chair 159 |    101.23 |     84.96 |            -16.1 |          183 |         247 |             35.0
+      46 | SKU-00046 | Halo Drill 146          |    277.10 |    310.35 |             12.0 |          181 |         244 |             34.8
 ```
 
 **Ordered by demand response, not price-change magnitude.** The query originally
@@ -391,11 +403,11 @@ PostgreSQL only permits a bare alias in `ORDER BY`, not an alias inside an expre
 — confirmed directly: `SELECT 1 AS foo ORDER BY abs(foo)` raises `column "foo" does
 not exist`) surfaces the price changes that actually moved demand. The 20 rows above
 span three of the four price-change percentages (-16.1%, 12.0%, 12.8%) and a
-`units_change_pct` range of **-40.9% to +66.7%**, with no two rows sharing a
+`units_change_pct` range of **-39.1% to +63.0%**, with no two rows sharing a
 demand-change value.
 
-**Reading a row.** Item 135 (`Fable Camera 235`) was cut 16.1% (257.36 → 216.00) and
-units sold in the following 90 days rose 66.7% (171 → 285) — the largest demand
+**Reading a row.** Item 143 (`Vertex Kettle 243`) rose 12.8% (442.43 → 498.91) and
+units sold in the following 90 days rose 63.0% (165 → 269) — the largest demand
 response of the 20 shown. Item 143 (`Vertex Kettle 243`) appears twice, at two
 different points in its price history: a 12.8% rise (442.43 → 498.91) paired with a
 +65.2% demand response, and a separate 12.0% rise (470.67 → 527.15) paired with a
@@ -412,21 +424,21 @@ pairing carries any evidential weight for or against a price-demand relationship
    on a freshly built container (`docker build --no-cache` + `docker run`, confirmed
    ready via `pg_isready`).
 2. **Independent corroboration of the top member's spend** (member_id 510,
-   `Delgado_f68ba`, `total_spent = 223287.99` from query 1). Recomputed two
-   different ways, neither reusing query 1's join/aggregation:
-   - Via `v_transaction_totals` (the schema's separately-defined view):
-     `SELECT SUM(total_items_price) FROM v_transaction_totals WHERE member_id = 510
-     AND status = 'completed'` → **223287.99**.
-   - Via a `LATERAL` per-transaction subquery, cross-checked against the transaction
-     count: 86 completed transactions for member 510 (unchanged from the
-     pre-`item_prices` count — no transaction was added or removed, only its price),
-     summing to **223287.99**.
-   Both match query 1's reported figure exactly.
+   `Delgado_f68ba`, `total_spent = 213641.43` from query 1). Recomputed via
+   `v_transaction_totals`, the schema's separately-defined view, which does not reuse
+   query 1's join or aggregation:
+   `SELECT SUM(total_items_price), count(*) FROM v_transaction_totals WHERE member_id
+   = 510 AND status = 'completed'` → **213641.43** across **86** completed
+   transactions. The transaction count is unchanged from every earlier measurement —
+   no transaction was added or removed, only the quantities on its line items — and
+   the sum matches query 1 exactly.
 3. **Global reconciliation.** `SUM(line_price)` over completed transactions, computed
    directly (`transaction_items JOIN transactions WHERE status = 'completed'`) and via
    `v_transaction_totals` (`SUM(total_items_price) WHERE status = 'completed'`), both
-   equal **99,629,284.31** (up from the pre-`item_prices` **96,915,559.47** — every
-   completed line item now carries the price in force at its own sale time instead of
-   whatever `items.cost` held at last measurement).
+   equal **99,460,478.27**. Both paths agree to the cent. (Earlier revisions of this
+   document recorded 96,915,559.47 before line items carried sale-time prices, then
+   99,629,284.31 before refunded transactions retained `completed_at`; the figure moves
+   whenever the seed's random stream shifts, which is why it is re-measured rather than
+   carried forward.)
 4. **Determinism.** Row counts (40 / 200 / 500 / 706 / 60,000 / 180,504) and both queries'
    full output were identical across two independent `docker build --no-cache` runs.

@@ -252,24 +252,29 @@ CREATE INDEX idx_transactions_status_transacted_at
 COMMENT ON INDEX idx_transactions_status_transacted_at IS
     'Status-filtered, recency-ordered transaction scans (e.g. pending/completed worklists).';
 
--- Measured against EXPLAIN (ANALYZE, BUFFERS) at 180,504 transaction_items rows /
--- 200 items (queries/RESULTS.md, "idx_transaction_items_item_id"). It does NOT give
--- query 02 an index-only scan the way the original comment here claimed: the query
--- also reports order_count = COUNT(DISTINCT transaction_id), and transaction_id is
--- not part of this index, so every probe still visits the heap. What it does instead:
--- the index hands the planner item_id-ordered input, so the required (item_id,
--- transaction_id) sort for the DISTINCT runs as an Incremental Sort per group rather
--- than one full external sort of all 180,504 rows. Measured effect of dropping it:
--- the plan falls back to a Hash Join + external merge sort that spills ~11MB to disk
--- (work_mem is 4MB), and execution time rises from ~127-139ms to ~199-212ms (+~55%).
--- Buffers alone look worse with the index (145,389 shared hits vs 1,867 + disk
--- temp read=1,389/written=1,393) because a Nested Loop probes it once per item, but
--- those are cache hits, not disk reads, and the wall-clock time is the real signal
--- here: kept for the measured latency win, not for the index-only-scan claim.
+-- NOT currently used by query 02, and this comment has been corrected twice.
+--
+-- It first claimed an index-only scan, which was wrong: query 02 reports
+-- order_count = COUNT(DISTINCT transaction_id), and transaction_id is not in this
+-- index, so every probe visits the heap. It then claimed a measured latency win --
+-- true at the time, when query 02 counted every line item and the planner chose a
+-- Nested Loop probing this index once per item.
+--
+-- Query 02 now restricts to completed transactions (S2.12). Against that selective
+-- join the planner prefers one hash join over a sequential scan to 200 index probes,
+-- so this index is not selected at all. Re-measured (queries/RESULTS.md,
+-- "idx_transaction_items_item_id"): EXPLAIN names it zero times, and dropping it
+-- leaves an identical plan and identical timing within noise (177-182ms with,
+-- 185ms without).
+--
+-- Kept for now rather than dropped as a side effect of a documentation pass. The
+-- honest position is that its stated justification no longer holds: by the same
+-- standard that removed idx_transaction_items_txn_covering below, an index the
+-- planner never selects should go. Decide it deliberately, not incidentally.
 CREATE INDEX idx_transaction_items_item_id
     ON transaction_items (item_id) INCLUDE (quantity);
 COMMENT ON INDEX idx_transaction_items_item_id IS
-    'Avoids an external disk sort for "top 3 most frequently bought items" (order_count needs a heap visit; not index-only -- see queries/RESULTS.md).';
+    'Per-item lookups on transaction_items. No longer selected by query 02 since it filtered to completed transactions -- see queries/RESULTS.md.';
 
 -- Serves item lookups/listings scoped to one manufacturer, and the FK-RESTRICT
 -- dependent-row check on items.manufacturer_id.

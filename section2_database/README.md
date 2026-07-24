@@ -388,16 +388,16 @@ LIMIT 10;
 ```
  member_id | membership_id | first_name | last_name | total_spent
 -----------+---------------+------------+-----------+-------------
-       510 | Delgado_f68ba | Nichole    | Delgado   |   223287.99
-       577 | Peck_723a2    | Jacqueline | Peck      |   212597.15
-       350 | Valdez_ddc44  | Crystal    | Valdez    |   210525.78
-       502 | Davis_dbcb2   | Erin       | Davis     |   198011.21
-        92 | Moore_6e3b7   | Jessica    | Moore     |   197047.30
-        17 | Hall_b302a    | Arthur     | Hall      |   193844.53
-        63 | Lynch_49515   | Joshua     | Lynch     |   193077.94
-       518 | Fuller_9068b  | Lori       | Fuller    |   192059.51
-       130 | Hunter_c76d0  | Danielle   | Hunter    |   190487.49
-       327 | Ruiz_e89df    | Teresa     | Ruiz      |   190252.13
+       510 | Delgado_f68ba | Nichole    | Delgado   |   213641.43
+       350 | Valdez_ddc44  | Crystal    | Valdez    |   213508.53
+        17 | Hall_b302a    | Arthur     | Hall      |   205330.67
+        48 | Ramirez_5ff32 | Ryan       | Ramirez   |   197878.64
+       534 | Stone_9ab9f   | Christina  | Stone     |   196817.94
+        92 | Moore_6e3b7   | Jessica    | Moore     |   195859.67
+       328 | Mejia_10b0a   | Madison    | Mejia     |   193306.52
+       321 | Wells_5c2c0   | Kelli      | Wells     |   192871.45
+       262 | Burke_a32e6   | Justin     | Burke     |   190980.59
+       704 | Wagner_83f4e  | Kristin    | Wagner    |   190754.83
 (10 rows)
 ```
 
@@ -444,9 +444,9 @@ LIMIT 3;
 ```
  item_id |    sku    |       item_name        | units_sold | order_count
 ---------+-----------+------------------------+------------+-------------
-     110 | SKU-00110 | Drift Running Shoe 210 |       2951 |         955
-     148 | SKU-00148 | Ember Wrench Set 248   |       2930 |         957
-     186 | SKU-00186 | Halo Drill 286         |       2926 |         965
+     105 | SKU-00105 | Pulse Vacuum 205       |       2080 |         676
+      58 | SKU-00058 | Meridian Mouse 158     |       2071 |         672
+     110 | SKU-00110 | Drift Running Shoe 210 |       2069 |         681
 (3 rows)
 ```
 
@@ -521,7 +521,7 @@ real output unmodified.
   content checksum over every `transaction_items` row joined to its parent transaction
   (`transaction_item_id, member_id, transaction_id, item_id, quantity, unit_price,
   unit_weight_kg`, ordered by `member_id, transaction_item_id` for a deterministic tiebreak —
-  see Section 8) came back identical across both — `0ea5234f66c3f8ca1d9401917f6c445c`.
+  see Section 8) came back identical across both — `bbd3892b28e208cc91b48e02b21fef80`.
   `RESULTS.md` documents the same determinism check via row counts and full query output.
 - **Row counts** (verified against the running container during this task): 40 manufacturers,
   200 items, 706 members, 60,000 transactions, 180,504 transaction line items. Transaction
@@ -571,7 +571,7 @@ a clean rebuild rather than assumed:
 | Required queries | Query 1 re-measured; Query 2 output byte-identical to `queries/RESULTS.md` |
 | Data integrity | 0 mispriced line items, 0 unpriced items, 0 line items outside a covering interval |
 | Design 1 grants | Logistics and Analytics keep every pre-existing grant; Logistics' weight access is untouched (weight never lived on the moved column) |
-| Design 1 proof suite | `32 passed`, exit 0 |
+| Design 1 proof suite | `33 passed`, exit 0 |
 
 Logistics is the team most worth checking here, because the brief scopes it to "the weight of the
 total items bought". Weight was never the column that moved: it remains on `items.weight_kg`, is
@@ -601,5 +601,5 @@ is the table's own primary key, unique across all 180,504 rows, so adding it as 
 key removes every tie and makes the ordering — and therefore the checksum — deterministic by
 construction, not just by observation.
 
-Expected output: `0ea5234f66c3f8ca1d9401917f6c445c` — obtained from two separate `--no-cache`
+Expected output: `bbd3892b28e208cc91b48e02b21fef80` — obtained from two separate `--no-cache`
 builds during this task and matched both times.
