@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import pendulum
 from airflow.decorators import dag, task
@@ -32,7 +33,7 @@ logger = logging.getLogger(__name__)
 def membership_applications():
 
     @task
-    def discover(data_interval_start=None) -> dict:
+    def discover(data_interval_start: Any = None) -> dict[str, Any]:
         """Snapshot the drop folder and derive a deterministic batch id.
 
         The id comes from the logical date, so a retry reuses it and overwrites
@@ -46,7 +47,7 @@ def membership_applications():
         }
 
     @task
-    def process(batch: dict) -> dict:
+    def process(batch: dict[str, Any]) -> dict[str, Any]:
         """Transform, validate and publish. Archiving is deliberately excluded.
 
         Reprocesses exactly the files `discover` saw -- not a fresh glob -- so a
@@ -74,7 +75,7 @@ def membership_applications():
         }
 
     @task
-    def reconcile(summary: dict) -> dict:
+    def reconcile(summary: dict[str, Any]) -> dict[str, Any]:
         """Fail the run if any row went missing between input and outputs."""
         total = summary["successful_rows"] + summary["unsuccessful_rows"]
         if total != summary["input_rows"]:
@@ -85,7 +86,7 @@ def membership_applications():
         return summary
 
     @task
-    def archive(summary: dict) -> dict:
+    def archive(summary: dict[str, Any]) -> dict[str, Any]:
         """The commit point: only reached once outputs are written and reconciled.
 
         Processed files move to `archive/<batch-id>/`; files `process` skipped as

@@ -11,10 +11,17 @@ import hashlib
 import json
 import logging
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_CHUNK_SIZE = 1024 * 1024  # 1 MiB; large enough to be efficient, small enough not to slurp the file.
+# One parsed ledger line. Deliberately not a TypedDict: these come from a JSON
+# file that may have been hand-edited or truncated, so the reader must tolerate
+# missing and unexpected keys rather than assume a shape it cannot enforce.
+LedgerRecord = dict[str, Any]
+
+# 1 MiB: large enough to be efficient, small enough not to slurp the whole file.
+_CHUNK_SIZE = 1024 * 1024
 
 
 def file_checksum(path: Path) -> str:
@@ -26,7 +33,7 @@ def file_checksum(path: Path) -> str:
     return digest.hexdigest()
 
 
-def load_ledger(path: Path) -> dict[str, dict]:
+def load_ledger(path: Path) -> dict[str, LedgerRecord]:
     """Read a JSONL ledger into `{checksum: record}`, first record wins per checksum.
 
     A missing file is the normal first-run state and yields `{}`. A line that
@@ -45,7 +52,7 @@ def load_ledger(path: Path) -> dict[str, dict]:
     if not path.is_file():
         return {}
 
-    ledger: dict[str, dict] = {}
+    ledger: dict[str, LedgerRecord] = {}
     with path.open("r", encoding="utf-8") as handle:
         for line_number, raw_line in enumerate(handle, start=1):
             line = raw_line.strip()
@@ -76,7 +83,7 @@ def load_ledger(path: Path) -> dict[str, dict]:
     return ledger
 
 
-def append_ledger(path: Path, record: dict) -> None:
+def append_ledger(path: Path, record: LedgerRecord) -> None:
     """Append one JSON object as a line, creating parent directories as needed."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:

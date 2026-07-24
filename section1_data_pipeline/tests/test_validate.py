@@ -13,7 +13,7 @@ from membership_pipeline.validate import (
 
 def allowed(address: str, policy: str) -> bool:
     df = pl.DataFrame({"email": [address]}, schema={"email": pl.String})
-    return df.select(domain_allowed_expr(policy).alias("ok")).item()
+    return bool(df.select(domain_allowed_expr(policy).alias("ok")).item())
 
 
 @pytest.mark.parametrize(
@@ -100,10 +100,10 @@ def reasons_for(name="Ada Lovelace", email="Ada_Lovelace@lin.com",
                 dob="1815-12-10", mobile="66551251", policy="tld") -> str:
     df = pl.DataFrame(
         {"name": [name], "email": [email], "date_of_birth": [dob], "mobile_no": [mobile]},
-        schema={c: pl.String for c in RAW_COLUMNS},
+        schema=dict.fromkeys(RAW_COLUMNS, pl.String),
     )
     out = add_rejection_reasons(add_derived_columns(df), policy)
-    return out["rejection_reasons"][0]
+    return str(out["rejection_reasons"][0])
 
 
 def test_fully_valid_row_has_no_reasons():

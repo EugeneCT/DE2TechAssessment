@@ -1,5 +1,6 @@
+from pathlib import Path
+
 import polars as pl
-import pytest
 
 from membership_pipeline.config import Config
 from membership_pipeline.ledger import file_checksum, load_ledger
@@ -12,6 +13,18 @@ from membership_pipeline.pipeline import (
 )
 
 BATCH = "20260723T1000"
+
+
+def read_output(path: Path | None) -> pl.DataFrame:
+    """Read a published batch output.
+
+    `BatchResult`'s output paths are `Path | None` because a batch that finds
+    nothing to process publishes nothing. Every caller here has just run a
+    non-empty batch, so the assert states that precondition once instead of
+    each call site silently assuming it.
+    """
+    assert path is not None, "a non-empty batch must publish both output files"
+    return pl.read_csv(path)
 
 
 def write_applications_csv(path, *rows):
@@ -48,13 +61,13 @@ def test_every_input_row_is_accounted_for(real_datasets, config):
 
 def test_output_columns_match_the_contract(real_datasets, config):
     result = run_batch(BATCH, config)
-    assert tuple(pl.read_csv(result.successful_path).columns) == SUCCESS_COLUMNS
-    assert tuple(pl.read_csv(result.unsuccessful_path).columns) == FAILURE_COLUMNS
+    assert tuple(read_output(result.successful_path).columns) == SUCCESS_COLUMNS
+    assert tuple(read_output(result.unsuccessful_path).columns) == FAILURE_COLUMNS
 
 
 def test_per_rule_failure_counts_match_the_baseline(real_datasets, config):
     result = run_batch(BATCH, config)
-    reasons = pl.read_csv(result.unsuccessful_path)["rejection_reasons"]
+    reasons = read_output(result.unsuccessful_path)["rejection_reasons"]
     counts = {
         code: reasons.str.contains(code).sum()
         for code in ("mobile_not_8_digits", "not_above_18", "email_domain_not_allowed")
@@ -68,7 +81,7 @@ def test_per_rule_failure_counts_match_the_baseline(real_datasets, config):
 
 def test_known_membership_id_appears_in_the_successful_output(real_datasets, config):
     result = run_batch(BATCH, config)
-    ids = pl.read_csv(result.successful_path)["membership_id"].to_list()
+    ids = read_output(result.successful_path)["membership_id"].to_list()
     assert ids.count("Williamson_2b72a") == 2, "the documented ID collision"
 
 
@@ -101,7 +114,9 @@ def test_rerunning_the_same_batch_is_idempotent(real_datasets, config):
 
     assert second.successful_rows == first.successful_rows
     assert second.unsuccessful_rows == first.unsuccessful_rows
-    assert second.skipped_files == [], "a retry of the same batch id must never be treated as a duplicate"
+    assert second.skipped_files == [], (
+        "a retry of the same batch id must never be treated as a duplicate"
+    )
     assert len(list(config.successful_dir.glob("*.csv"))) == 1
     # Identical content re-archived under the same batch id hashes to the same
     # name, so the retry overwrites in place rather than accumulating a second
@@ -198,10 +213,14 @@ def test_same_filename_different_content_both_survive_the_archive_under_distinct
     # Same batch id (a correction, not a retry) and same filename, but different
     # content -- both copies land in the same archive/<batch_id>/ directory, so
     # this is exactly the scenario an un-hashed archive name would silently lose.
-    write_applications_csv(config.incoming_dir / "a.csv", "Jane Doe,jane@example.com,2000-01-01,87654321")
+    write_applications_csv(
+        config.incoming_dir / "a.csv", "Jane Doe,jane@example.com,2000-01-01,87654321"
+    )
     second = run_batch(BATCH, config)
 
-    assert second.skipped_files == [], "different content is never a duplicate, even under the same name"
+    assert second.skipped_files == [], (
+        "different content is never a duplicate, even under the same name"
+    )
     assert second.successful_rows == 1
 
     archived_names = sorted(p.name for p in (config.archive_dir / BATCH).glob("*.csv"))

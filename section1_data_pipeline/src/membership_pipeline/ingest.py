@@ -9,7 +9,7 @@ import polars as pl
 
 RAW_COLUMNS: tuple[str, ...] = ("name", "email", "date_of_birth", "mobile_no")
 
-_EMPTY_SCHEMA = {column: pl.String for column in (*RAW_COLUMNS, "source_file")}
+_EMPTY_SCHEMA = dict.fromkeys((*RAW_COLUMNS, "source_file"), pl.String)
 
 
 def discover_input_files(incoming_dir: Path) -> list[Path]:

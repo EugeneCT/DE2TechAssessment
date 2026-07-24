@@ -12,6 +12,56 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# PEP 561: without this marker the annotations ship but are invisible to any
+# consumer type-checking against this package, including the DAG.
+[tool.setuptools.package-data]
+membership_pipeline = ["py.typed"]
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+# Beyond ruff's default E/F: import ordering (I), bugbear's real-bug checks (B),
+# comprehension and pathlib idioms (C4, PTH), pyupgrade (UP), and pytest style (PT).
+select = ["E", "F", "I", "B", "C4", "UP", "PTH", "PT", "RET", "SIM", "ARG"]
+
+[tool.ruff.lint.per-file-ignores]
+# Fixtures are passed positionally by pytest and read as unused arguments to it.
+"tests/*" = ["ARG001"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src", "tests", "dags"]
+strict = true
+
+# polars ships type hints; these three do not.
+[[tool.mypy.overrides]]
+module = ["nameparser.*", "airflow.*", "pendulum.*"]
+ignore_missing_imports = true
+
+# The shipped package is checked under full `strict`. Tests are not required to
+# annotate every `def test_x() -> None`: that is ~150 annotations that catch no
+# bug, since pytest calls them with no arguments and discards the result. Every
+# other strict check still applies here, so a genuine type error in a test is
+# still reported.
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+
+# Airflow's @dag/@task decorators are untyped, so under `strict` every decorated
+# function is reported as "untyped decorator makes function untyped" regardless
+# of its own annotations. Airflow is also absent from the type-checking
+# environment (it is a runtime-only dependency of the DAG, not of the package),
+# so mypy cannot resolve those decorators at all. The DAG is covered instead by
+# an import test that runs where Airflow *is* installed -- see tests/test_dag.py.
+[[tool.mypy.overrides]]
+module = ["membership_applications_dag"]
+disallow_untyped_defs = false
+disallow_untyped_decorators = false

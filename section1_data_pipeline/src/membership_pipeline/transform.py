@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import polars as pl
 from nameparser import HumanName
 
@@ -23,14 +25,20 @@ def parse_dob_expr() -> pl.Expr:
     """Parse `date_of_birth` into a Date, yielding null for unrecognised values."""
     raw = pl.col("date_of_birth").str.strip_chars()
 
-    expr = pl.when(raw.str.contains(DOB_FORMATS[0][0])).then(
+    # Deliberately `Any`: polars' when/then builder returns a different class at
+    # each link in the chain (`Then` after the first `.then()`, `ChainedThen`
+    # after every later one), so a single accumulator cannot carry one static
+    # type. The chain is closed by `.otherwise()` below, which returns `pl.Expr`.
+    expr: Any = pl.when(raw.str.contains(DOB_FORMATS[0][0])).then(
         raw.str.to_date(DOB_FORMATS[0][1], strict=False)
     )
     for pattern, fmt in DOB_FORMATS[1:]:
         expr = expr.when(raw.str.contains(pattern)).then(
             raw.str.to_date(fmt, strict=False)
         )
-    return expr.otherwise(None)
+    # `.otherwise()` closes the chain and does return an Expr; the cast is only
+    # needed because `expr` above is deliberately `Any` (see the comment there).
+    return cast(pl.Expr, expr.otherwise(None))
 
 
 def _split_name(raw: str) -> dict[str, str]:

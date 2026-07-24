@@ -68,7 +68,10 @@ def test_a_line_missing_a_checksum_is_skipped_with_a_warning(tmp_path, caplog):
 
 def test_blank_lines_are_ignored_without_a_warning(tmp_path, caplog):
     path = tmp_path / "ledger.jsonl"
-    path.write_text('\n{"checksum": "abc123", "filename": "a.csv", "batch_id": "B1"}\n\n', encoding="utf-8")
+    path.write_text(
+        '\n{"checksum": "abc123", "filename": "a.csv", "batch_id": "B1"}\n\n',
+        encoding="utf-8",
+    )
 
     with caplog.at_level(logging.WARNING):
         ledger = load_ledger(path)

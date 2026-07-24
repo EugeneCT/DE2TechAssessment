@@ -54,15 +54,14 @@ def test_unparseable_values_return_null(raw):
 
 def split_one(raw: str) -> tuple[str, str]:
     df = pl.DataFrame({"name": [raw]}, schema={"name": pl.String})
-    row = df.select(
+    return df.select(
         first_name_expr().alias("first"), last_name_expr().alias("last")
     ).row(0)
-    return row
 
 
 def core_one(raw: str) -> str:
     df = pl.DataFrame({"name": [raw]}, schema={"name": pl.String})
-    return df.select(core_name_expr().alias("core")).item()
+    return str(df.select(core_name_expr().alias("core")).item())
 
 
 def test_plain_two_token_name():
@@ -136,7 +135,7 @@ def test_mononym_falls_back_to_first_name_as_last():
 
 def mobile_one(raw: str) -> str:
     df = pl.DataFrame({"mobile_no": [raw]}, schema={"mobile_no": pl.String})
-    return df.select(normalised_mobile_expr().alias("m")).item()
+    return str(df.select(normalised_mobile_expr().alias("m")).item())
 
 
 def test_spaces_are_stripped_from_mobile():
@@ -158,7 +157,7 @@ def test_assorted_punctuation_is_stripped_from_mobile():
 
 def above_18_one(raw: str) -> bool:
     df = pl.DataFrame({"date_of_birth": [raw]}, schema={"date_of_birth": pl.String})
-    return df.select(above_18_expr().alias("a")).item()
+    return bool(df.select(above_18_expr().alias("a")).item())
 
 
 def test_formatted_dob_is_yyyymmdd():
@@ -190,7 +189,7 @@ def test_add_derived_columns_produces_the_full_schema():
             "date_of_birth": ["14-03-1973"],
             "mobile_no": ["6655 1251"],
         },
-        schema={c: pl.String for c in ("name", "email", "date_of_birth", "mobile_no")},
+        schema=dict.fromkeys(("name", "email", "date_of_birth", "mobile_no"), pl.String),
     )
     out = add_derived_columns(df)
     assert out["first_name"][0] == "Larry"
@@ -210,7 +209,7 @@ def test_add_derived_columns_preserves_raw_dob_when_unparseable():
             "date_of_birth": ["garbage"],
             "mobile_no": ["40601711"],
         },
-        schema={c: pl.String for c in ("name", "email", "date_of_birth", "mobile_no")},
+        schema=dict.fromkeys(("name", "email", "date_of_birth", "mobile_no"), pl.String),
     )
     out = add_derived_columns(df)
     assert out["date_of_birth"][0] is None
@@ -225,7 +224,7 @@ def test_add_derived_columns_preserves_raw_mobile_alongside_normalised():
             "date_of_birth": ["14-03-1973"],
             "mobile_no": ["6655 1251"],
         },
-        schema={c: pl.String for c in ("name", "email", "date_of_birth", "mobile_no")},
+        schema=dict.fromkeys(("name", "email", "date_of_birth", "mobile_no"), pl.String),
     )
     out = add_derived_columns(df)
     assert out["mobile_no"][0] == "66551251"

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -14,7 +13,12 @@ import polars as pl
 
 from membership_pipeline.config import Config
 from membership_pipeline.ingest import discover_input_files, read_applications
-from membership_pipeline.ledger import append_ledger, file_checksum, load_ledger
+from membership_pipeline.ledger import (
+    LedgerRecord,
+    append_ledger,
+    file_checksum,
+    load_ledger,
+)
 from membership_pipeline.membership import membership_id_expr
 from membership_pipeline.transform import add_derived_columns
 from membership_pipeline.validate import add_rejection_reasons
@@ -61,14 +65,15 @@ def atomic_write_csv(df: pl.DataFrame, path: Path) -> None:
 
     `write_csv` is not atomic, so buffering the frame in memory shrinks the
     partial-read window without closing it. The temp file sits in the *same*
-    directory because `os.replace` is only atomic within one filesystem, and is
+    directory because the rename is only atomic within one filesystem, and is
     named `.<stem>.tmp` so a downstream `*.csv` glob cannot match it.
+    `Path.replace` is `os.replace` underneath -- same atomic-rename guarantee.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / f".{path.name}.tmp"
     try:
         df.write_csv(tmp)
-        os.replace(tmp, path)
+        tmp.replace(path)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -108,7 +113,10 @@ def archive_inputs(
 
 
 def _partition_by_ledger(
-    inputs: Sequence[Path], checksums: Mapping[str, str], ledger: Mapping[str, dict], batch_id: str
+    inputs: Sequence[Path],
+    checksums: Mapping[str, str],
+    ledger: Mapping[str, LedgerRecord],
+    batch_id: str,
 ) -> tuple[list[Path], list[Path]]:
     """Split `inputs` into (to_process, skipped) using the ledger skip rule.
 
@@ -167,6 +175,8 @@ def run_batch(
     # the hashed archive/duplicate filenames -- never hashed twice.
     checksums = {path.name: file_checksum(path) for path in inputs}
 
+    to_process: list[Path]
+    skipped: list[Path]
     if ignore_ledger:
         to_process, skipped = list(inputs), []
     else:

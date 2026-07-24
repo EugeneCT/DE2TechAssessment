@@ -13,7 +13,7 @@ from membership_pipeline.config import (
 
 def test_age_cutoff_is_end_of_2003():
     """Over 18 as of 2022-01-01 means born on or before 2003-12-31."""
-    assert AGE_CUTOFF_DOB == date(2003, 12, 31)
+    assert date(2003, 12, 31) == AGE_CUTOFF_DOB
 
 
 def test_default_email_policy_is_tld(monkeypatch, tmp_path):
@@ -33,7 +33,7 @@ def test_unknown_email_policy_is_rejected(monkeypatch, tmp_path):
 
 
 def test_all_policies_are_known():
-    assert VALID_EMAIL_POLICIES == {"tld", "provider_allowlist"}
+    assert {"tld", "provider_allowlist"} == VALID_EMAIL_POLICIES
 
 
 def test_config_exposes_the_four_data_directories(tmp_path):
