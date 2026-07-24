@@ -131,9 +131,13 @@ docker compose down -v         # if started with docker compose (drops the named
 
 ## 3. Schema
 
-See [`docs/er-diagram.md`](docs/er-diagram.md) for the entity-relationship diagram (a
-Mermaid `erDiagram`, renders natively on GitHub) and the reasoning behind three structural
-choices. Full DDL: [`initdb/01_schema.sql`](initdb/01_schema.sql).
+The exported ERD below provides an immediate overview of the six tables, their relationships,
+the temporal price model and the three read views. See
+[`docs/er-diagram.md`](docs/er-diagram.md) for the source-controlled Mermaid version and the
+reasoning behind three structural choices. Full DDL:
+[`initdb/01_schema.sql`](initdb/01_schema.sql).
+
+![Section 2 sales database entity-relationship diagram](ERD.png)
 
 | Table | Holds | Load-bearing detail |
 |---|---|---|

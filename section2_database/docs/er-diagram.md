@@ -68,11 +68,11 @@ erDiagram
     }
 ```
 
-This is a fenced `mermaid` code block, not an image, because Mermaid renders natively in
-GitHub's markdown viewer — a reviewer sees the diagram just by opening this file, with no
-tool to install and no exported PNG to go stale against the schema. It was also rendered
-locally with `@mermaid-js/mermaid-cli` against this exact source during this task to confirm
-it parses cleanly before being committed.
+This fenced `mermaid` block remains the source-controlled diagram because it renders natively
+in GitHub and can be reviewed as text. A separately exported
+[`ERD.png`](../ERD.png) is embedded in the Section 2 README for immediate viewing; when the DDL
+changes, both representations must be updated together. The Mermaid source was also rendered
+locally with `@mermaid-js/mermaid-cli` during this task to confirm that it parses cleanly.
 
 Two relationships are asymmetric on purpose: `TRANSACTIONS ||--|{ TRANSACTION_ITEMS` and
 `ITEMS ||--|{ ITEM_PRICES` are one-to-**at-least-one** (`|{`), not one-to-zero-or-more (`o{`)
