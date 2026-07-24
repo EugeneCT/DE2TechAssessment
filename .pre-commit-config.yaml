@@ -1,0 +1,57 @@
+# Fast feedback before a commit; CI (.github/workflows/tests.yml) remains the gate.
+# A hook can be skipped with `git commit --no-verify`, so it is a convenience, not a
+# guarantee — the same checks run again in CI where they cannot be bypassed.
+#
+# `repo: local` + `language: system` is deliberate. The usual ruff-pre-commit and
+# mirrors-mypy repos pin their own tool version here, which would be a *second* pin
+# alongside the `dev` extra in section1_data_pipeline/pyproject.toml — exactly the
+# drift this project removed when it deleted requirements.txt. These hooks instead
+# invoke the tools already installed by `pip install -e ".[dev]"`, so the pinned
+# version has one home and the hook cannot disagree with CI.
+#
+# Setup (once per clone):
+#   cd section1_data_pipeline && pip install -e ".[dev]"
+#   pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff (section 1)
+        entry: ruff check --force-exclude
+        language: system
+        types_or: [python, pyi]
+        files: ^section1_data_pipeline/
+        # --force-exclude makes ruff honour its own exclude settings even for files
+        # passed explicitly, which is how pre-commit always invokes it.
+
+      - id: mypy
+        name: mypy (section 1)
+        entry: bash -c 'cd section1_data_pipeline && mypy'
+        language: system
+        types_or: [python, pyi]
+        files: ^section1_data_pipeline/
+        # pass_filenames is off because mypy needs the whole package to infer types
+        # correctly; checking a lone changed file reports errors that do not exist.
+        # `files:` still limits *when* it runs to commits touching Section 1.
+        pass_filenames: false
+
+  # Cheap, language-agnostic hygiene from the upstream project. Pinned by rev, which
+  # is fine here: these carry no version that anything else in the repo depends on.
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+        # These three hold verbatim copies of something else, so reformatting them
+        # would falsify a claim the repository makes:
+        #   data/            - the pipeline's own committed output files
+        #   RESULTS.md       - psql captures from a real run
+        #   README.md        - reproduces the brief "verbatim, unedited"; this hook
+        #                      stripped trailing spaces from the brief's own prose on
+        #                      first run, which is exactly what that claim forbids.
+        exclude: ^(section1_data_pipeline/data/|section2_database/queries/RESULTS\.md|README\.md)
+      - id: end-of-file-fixer
+        exclude: ^(section1_data_pipeline/data/|section2_database/queries/RESULTS\.md)
+      - id: check-yaml
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+      - id: check-merge-conflict

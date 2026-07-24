@@ -475,6 +475,20 @@ mypy          # the package under full `strict`; see pyproject for the
               # documented per-module relaxations for tests and the DAG
 ```
 
+Both also run as pre-commit hooks. They are configured in
+[`.pre-commit-config.yaml`](../.pre-commit-config.yaml) at the repository root as
+`repo: local` hooks, so they invoke the versions pinned in the `dev` extra above
+rather than pinning ruff and mypy a second time — the hook cannot disagree with CI
+about which version to run. Enable them once per clone:
+
+```bash
+pre-commit install
+```
+
+The hooks are fast (ruff ~0.01s, mypy ~0.6s) and can be skipped with
+`git commit --no-verify`, which is why they are convenience rather than guarantee:
+the same checks run again in CI, where they cannot be bypassed.
+
 Every test that touches data works against an isolated
 `tmp_path` data root (see `tests/conftest.py`'s `data_root`/`config`/
 `real_datasets` fixtures) — no test reads or writes the real `data/` directory,

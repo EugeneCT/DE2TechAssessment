@@ -36,6 +36,9 @@ docker build -f section1_data_pipeline/Dockerfile.test -t section1-tests . && do
 (cd section3_system_design/design2_cloud_architecture/terraform && terraform init -backend=false && terraform validate)
 ```
 
+[`.pre-commit-config.yaml`](.pre-commit-config.yaml) wires ruff and mypy in as
+pre-commit hooks for fast local feedback (`pre-commit install` once per clone).
+
 The same pytest checks run automatically through
 [`tests.yml`](.github/workflows/tests.yml) on every push and pull request: ruff and mypy,
 the 171 Section 1 pipeline tests across Python 3.11, 3.12, 3.13 and 3.14, the Airflow DAG
