@@ -14,11 +14,7 @@ matters.
 
 | File | What it is |
 |---|---|
-| [`mcp_generated_architecture/`](mcp_generated_architecture/README.md) | **Recommended diagram set for assessment:** one high-level diagram and two detailed supporting diagrams, each supplied as editable draw.io and rendered PNG |
-| [`architecture.drawio`](architecture.drawio) | Original editable, hand-authored architecture diagram; retained as an alternative representation |
-| [`architecture.md`](architecture.md) | The same architecture in Mermaid (renders inline on GitHub) plus the component-by-component walkthrough of the flow |
-| [`architecture-dataplane.png`](architecture-dataplane.png) | Rendered data-flow diagram |
-| [`architecture-controlplane.png`](architecture-controlplane.png) | Rendered control-plane diagram |
+| [`mcp_generated_architecture/`](mcp_generated_architecture/) | **The complete diagram set for assessment:** exactly three editable draw.io files |
 | [`terraform/`](terraform/) | A validated, never-applied Terraform subset; see `terraform/README.md` for the implemented resources and deliberate omissions |
 | `README.md` | This file — the stakeholder concerns, the service trade-offs, the best-practice matrix, the assumptions |
 
@@ -26,17 +22,13 @@ matters.
 
 | Order | Diagram | Purpose |
 |---|---|---|
-| 1 | [High-level architecture (PNG)](mcp_generated_architecture/generated-diagrams/gcp_image_platform_mcp_v4.png) · [editable draw.io](mcp_generated_architecture/generated-diagrams/gcp_image_platform_mcp_v4.drawio) | Start here. Shows the two ingestion routes, the Google-managed Kafka boundary, the company-managed Kafka Streams application inside GKE, and the shared processing/analytics path |
-| 2 | [Detailed data flow (PNG)](mcp_generated_architecture/generated-diagrams/gcp_image_platform_detailed_data_flow.png) · [editable draw.io](mcp_generated_architecture/generated-diagrams/gcp_image_platform_detailed_data_flow.drawio) | Adds event contracts, acknowledgement boundaries, idempotency, retry/DLQ handling and seven-day retention |
-| 3 | [Security, operations and resilience (PNG)](mcp_generated_architecture/generated-diagrams/gcp_image_platform_detailed_security_operations_v2.png) · [editable draw.io](mcp_generated_architecture/generated-diagrams/gcp_image_platform_detailed_security_operations_v2.drawio) | Adds identity, private networking, encryption, software supply-chain controls, observability, multi-zone availability and regional recovery |
+| 1 | [`gcp_image_platform_mcp_v4_edited.drawio`](mcp_generated_architecture/gcp_image_platform_mcp_v4_edited.drawio) | Start here. Shows the two ingestion routes, the Google-managed Kafka boundary, the company-managed Kafka Streams application inside GKE, and the shared processing/analytics path |
+| 2 | [`gcp_image_platform_detailed_data_flow_edited.drawio`](mcp_generated_architecture/gcp_image_platform_detailed_data_flow_edited.drawio) | Adds event contracts, acknowledgement boundaries, idempotency, retry/DLQ handling and seven-day retention |
+| 3 | [`gcp_image_platform_detailed_security_operations_v2_edited.drawio`](mcp_generated_architecture/gcp_image_platform_detailed_security_operations_v2_edited.drawio) | Adds identity, private networking, encryption, software supply-chain controls, observability, multi-zone availability and regional recovery |
 
 All three diagrams describe the **same flow** at different levels of detail. Full GCP service
 names are printed beside the icons so the diagrams do not assume that the assessor recognises
-provider symbols. Their generation notes and Graphviz sources are in
-[`mcp_generated_architecture/README.md`](mcp_generated_architecture/README.md).
-
-The older data-plane and control-plane PNGs are rendered from the Mermaid source in
-`architecture.md`; they are not exports of the original `architecture.drawio`.
+provider symbols. No alternative diagram versions are included.
 
 ## 1. The brief, and what actually constrains the design
 
@@ -67,7 +59,7 @@ records enter Kafka, then the Streams application persists them to GCS).
 |---|---|---|
 | Secure access as the company expands | Google Groups instead of individual grants; separate workload service accounts; GKE Workload Identity and CI Workload Identity Federation; authorized BigQuery views; separate dev/staging/prod projects | §5 |
 | Data security at rest and in transit | CMEK for supported storage services; TLS on every hop; IAM/SASL for Kafka; private GKE nodes and private Google API access; OIDC-authenticated Pub/Sub push; VPC Service Controls | §6 |
-| Scale while keeping costs low | Pub/Sub buffers bursts; Cloud Run autoscales and can scale to zero; Kafka Streams and GKE scale on consumer lag; managed Kafka capacity follows sustained throughput; BigQuery is on-demand; seven-day retention bounds storage | §7 |
+| Scale while keeping costs low | Pub/Sub decouples ingestion from processing; Cloud Run autoscales and can scale to zero; Kafka Streams and GKE scale on consumer lag; managed Kafka capacity follows measured throughput; BigQuery is on-demand; seven-day retention bounds storage | §7 |
 | Maintain the environment and processing scripts | Terraform and drift checks; CI tests; Artifact Registry scanning; digest-pinned images and Binary Authorization; controlled Cloud Run/GKE rollouts; monitoring tied to failure modes | §8 |
 
 ### End-to-end flow
@@ -109,12 +101,12 @@ alternative was, and what decided it.
 | Need | Chosen | Obvious alternative | What decided it |
 |---|---|---|---|
 | Upload endpoint | **Cloud Run** `upload-api` behind a global external Application Load Balancer with Cloud Armor | GKE Ingress; App Engine; API Gateway + Cloud Functions | The endpoint does almost nothing — verify a JWT, mint a signed URL — so it should cost nothing when idle and need no cluster. Cloud Run scales to zero, deploys as a revision, and rolls back by shifting traffic. Cloud Armor gives WAF and rate limiting at Google's edge, before a container is ever woken |
-| Image transfer | **V4 signed URL, client PUTs straight to GCS** | Bytes proxied through the API | S3.12. Proxying binds every upload to a container's memory and request timeout, and pays for the same bytes twice. See `architecture.md` §2, including what a signed URL costs you |
+| Image transfer | **V4 signed URL, client PUTs straight to GCS** | Bytes proxied through the API | S3.12. Proxying binds every upload to a container's memory and request timeout, and pays for the same bytes twice |
 | Kafka Streams application | **Company-managed Java application on regional GKE Standard** | Cloud Run service; GCE managed instance group | Kafka Streams is an always-on consumer with partition assignment, rebalances and potentially local RocksDB state. GKE provides stable replicas, graceful rolling deployment, persistent volumes for state stores and autoscaling on consumer lag while the company retains operational ownership |
 | Kafka brokers | **Google Cloud Managed Service for Apache Kafka**, private access across three zones | Strimzi on GKE; Kafka on GCE | S3.9 interprets “Kafka stream” as the application. Managed brokers remove patching, storage administration and partition rebalancing from the company without changing its ownership of the stream-processing code. Strimzi is the documented fallback if the stricter interpretation is required |
 | Kafka → processing | **Managed Kafka Connect Pub/Sub Sink** consumes the `image-landed` output topic | Java application publishes directly | Keeps the cloud integration outside the business topology and gives both routes the same canonical Pub/Sub contract |
 | Event trigger | **API bucket GCS notification + Kafka Connect**, converging on one Pub/Sub topic | Eventarc | Two landing buckets remove ambiguity: only `api-images-landing` emits processing notifications; `kafka-images-landing` is represented by the post-write Kafka event. No duplicate trigger filter is required |
-| Processing | **Cloud Run** `image-processor` | Reuse the Kafka Streams GKE cluster; Cloud Run Jobs; Batch | The image processor is independent, stateless and bursty, so Cloud Run scales it separately and to zero. Sharing GKE would couple releases and capacity contention to the always-on Streams application. GKE wins only for sustained GPU-heavy work, specialist runtimes or processing beyond a request lifecycle |
+| Processing | **Cloud Run** `image-processor` | Reuse the Kafka Streams GKE cluster; Cloud Run Jobs; Batch | The image processor is independent, stateless and invoked per event, so Cloud Run can scale it separately and to zero when no work exists. Sharing GKE would couple releases and capacity contention to the always-on Streams application. GKE wins if measurements show continuously high utilisation, or for sustained GPU-heavy work, specialist runtimes or processing beyond a request lifecycle |
 | Image storage | **GCS Standard, regional, in the same region as the compute** | Nearline / Coldline for "archival"; Filestore; persistent disks | The word "archival" in the brief is a trap here. Nearline and Coldline have minimum storage durations (30 and 90 days) — objects deleted at day 7 are still billed for the full minimum. Standard is both cheaper and correct for a 7-day life |
 | Metadata | **BigQuery**, partitioned by day, `partition_expiration_days = 7` | Cloud SQL (Postgres); Firestore; Bigtable | Two reasons, one decisive. The workload is analytical scans by analysts, not transactional point reads. And **partition expiration is a declarative table property** — it *is* the metadata purge mechanism. Cloud SQL would need a scheduled `DELETE`, which is code, a scheduler, and a failure mode where the job stops and the compliance requirement quietly stops being met without anyone noticing. Cloud SQL wins if you need single-row updates, sub-10 ms point lookups, or joins against operational tables; the brief describes none of those |
 | Metadata write path | **Storage Write API from the processor**, plus a **Pub/Sub BigQuery subscription** for dead letters | One mechanism for both | Enriched rows (dimensions, EXIF, derived URI, processing duration) only exist after processing, so they need the coded path. Failure records need no enrichment, so they take the code-free path. Using the zero-code mechanism where enrichment is unnecessary is the efficient split |
@@ -138,9 +130,8 @@ A design that sets only the bucket rule ships an environment where the images ar
 piece of metadata about them is retained indefinitely. That is a compliance miss that is easy to
 ship and hard to notice, because the bucket looks right.
 
-Three details that decide whether it actually works, spelled out in
-[`architecture.md` §6](architecture.md#6-storage-and-the-7-day-purge): object versioning must
-stay off or `Delete` merely archives; partition expiry drops whole partitions, so set 6 days if
+Three details decide whether it actually works: object versioning must stay off or `Delete`
+merely archives; partition expiry drops whole partitions, so set 6 days if
 7 is a hard ceiling rather than a target; and the other surfaces that hold image identifiers
 (the Kafka topic, Pub/Sub retention, Cloud Logging buckets) need bounding too, or "purged from
 the environment" is not true.
@@ -240,18 +231,19 @@ ingress, so the only thing that can reach it is the push subscription.
 
 ## 7. Scaling to meet demand while keeping costs low
 
-**The shape of the workload is bursty and event-driven**, so the design pays for work done
-rather than capacity provisioned.
+**The workload is event-driven, but the brief does not specify its traffic shape or volume.**
+The baseline therefore uses decoupled services that can adjust to measured demand rather than
+assuming either intermittent or continuously high utilisation.
 
-- **Pub/Sub is the shock absorber.** A burst lands in a topic, not on a service. You pay per
-  message published and delivered, with no provisioned capacity to size in advance and no
-  throughput ceiling to plan for.
-- **Cloud Run scales to zero** between bursts. Billing is per request plus CPU and memory during
-  request processing. `min-instances = 1` is set only on `upload-api`, where a cold start is
-  visible to a waiting user; the processor runs asynchronously and can afford to start cold.
+- **Pub/Sub decouples arrival rate from processing rate.** An image event is durably queued
+  until processing capacity is available. This provides retry and failure isolation even when
+  traffic is steady, and avoids requiring the upload path to wait for image processing.
+- **Cloud Run scales according to request concurrency and CPU utilisation.** It can scale to
+  zero when there is no work. `min-instances = 1` is set only on `upload-api`, where a cold
+  start is visible to a waiting user; the asynchronous processor can start from zero.
 - **`max-instances` is both a cost ceiling and a safety valve.** It bounds the worst-case bill
-  during a traffic spike and stops the processor from stampeding BigQuery and GCS. Past the cap,
-  Pub/Sub retries rather than drops (§5 of `architecture.md`), so the effect is added latency,
+  and stops the processor from overwhelming BigQuery and GCS. Past the cap, Pub/Sub retries
+  rather than drops (see *Failure handling and recovery* below), so the effect is added latency,
   not lost images.
 - **Storage cost is capped by construction, not by discipline.** This is the unusual property of
   this platform. Because the lifecycle rule deletes at 7 days, the storage bill is a function of
@@ -263,12 +255,12 @@ rather than capacity provisioned.
   "archival" and are wrong here: their 30- and 90-day minimum storage durations mean an object
   deleted on day 7 is still billed as though it lived the minimum. Standard is both correct and
   cheaper for a 7-day life.
-- **BigQuery on-demand pricing suits spiky analyst use** — you pay per TB scanned and nothing
-  when nobody is querying. Partitioning by day plus clustering means a dashboard filtered to
-  yesterday scans one partition rather than the table, and the 7-day expiry means the table never
-  holds more than seven partitions, so even a careless full scan is bounded. Moving to capacity
-  pricing (slot commitments) is the right call only once query spend is predictable and above
-  the commitment — a decision to make at the crossover, not a default.
+- **BigQuery on-demand pricing is the baseline because analyst query volume is unspecified** —
+  you pay per TB scanned and nothing when nobody is querying. Partitioning by day plus clustering
+  means a dashboard filtered to yesterday scans one partition rather than the table, and the
+  7-day expiry means the table never holds more than seven partitions, so even a careless full
+  scan is bounded. Moving to capacity pricing (slot commitments) is the right call only once
+  measured query spend is predictable and above the commitment.
 - **The GKE Kafka Streams application is the one genuinely always-on application cost.** Start
   with three replicas spread across zones and autoscale on Kafka consumer lag, bounded by the
   topic partition count. Use regular nodes for replicas holding RocksDB state; Spot nodes are
@@ -315,12 +307,12 @@ grace period long enough for consumer-group hand-off. Managed Service for Apache
 broker upgrades, storage and rebalancing; the platform team still owns topic configuration,
 capacity decisions, ACLs and SLOs.
 
-**Observability, with alerts that correspond to the failure modes in `architecture.md` §5:**
+**Observability, with alerts that correspond to the failure modes documented below:**
 
 | Signal | Alert |
 |---|---|
 | `subscription/num_undelivered_messages` on the DLQ | `> 0` — every dead letter is a real failure, and the replay window is only 7 days |
-| `subscription/oldest_unacked_message_age` | Rising — the processor is not keeping up with the burst |
+| `subscription/oldest_unacked_message_age` | Rising — processing capacity is not keeping up with the event arrival rate |
 | Cloud Run 5xx rate and p95 latency | Threshold per service |
 | Kafka Streams consumer lag, rebalance rate and uncaught exceptions | Managed Service for Prometheus; lag drives application autoscaling |
 | Managed Kafka CPU, storage and broker health | Cloud Monitoring; capacity and availability alerts |
@@ -340,7 +332,7 @@ processor exceptions by stack trace, and Cloud Trace gives the per-hop latency b
 | Managed Kafka Connect interruption | Connect resumes from its stored Kafka offset; duplicate delivery is safe because downstream processing is idempotent |
 | Cloud Run processing failure | Pub/Sub retries with backoff, then moves the message to a DLQ for alerting and replay |
 | Duplicate notification or replay | The processor uses object generation plus SHA-256 as its idempotency key and writes deterministic output paths |
-| Sudden traffic spike | Pub/Sub absorbs the backlog while Cloud Run scales up to its configured maximum; the maximum is a cost and downstream-capacity guardrail |
+| Arrival rate exceeds processing capacity | Pub/Sub retains the backlog while Cloud Run scales up to its configured maximum; the maximum is a cost and downstream-capacity guardrail |
 | Zonal outage | Regional GKE replicas, multi-zone managed Kafka and regional managed services continue in the surviving zones |
 | Regional outage | This design accepts an hours-level, partial RTO: Terraform recreates the platform in the recovery region. Cross-region data continuity requires the priced dual-region/warm-standby upgrade |
 | Lifecycle or IAM drift | Scheduled Terraform plans, Cloud Asset Inventory checks and audit-log alerts detect changes; production humans do not receive routine infrastructure write permissions |
@@ -356,7 +348,7 @@ met, the row says so rather than padding.
 | **Scalability** | Pub/Sub decouples ingest from image-processing capacity; Cloud Run autoscales to `max-instances`; the Java application scales on consumer lag up to the partition count; managed Kafka capacity follows observed throughput; BigQuery separates storage from compute |
 | **Secure** | CMEK at rest; TLS everywhere and IAM/SASL to private Kafka endpoints; VPC Service Controls; short-lived, single-object signed URLs; Cloud Armor; Binary Authorization; org policies prevent public buckets and long-lived keys |
 | **High Availability** | The Java application has at least three replicas across zones and a PodDisruptionBudget; managed Kafka is multi-zone; Cloud Run and regional GCS are multi-zone; a global anycast load balancer fronts both web paths. **Within one region** — cross-region is addressed under DR |
-| **Elastic** | Cloud Run scales to zero between bursts; `min-instances` is used only where cold starts are user-visible; GKE nodes and Kafka Streams replicas scale on lag; BigQuery uses on-demand compute |
+| **Elastic** | Cloud Run scales between zero and its configured maximum according to demand; `min-instances` is used only where cold starts are user-visible; GKE nodes and Kafka Streams replicas scale on lag; BigQuery uses on-demand compute |
 | **Fault Tolerant and DR** | *Fault tolerance:* Kafka replay and changelog topics, Pub/Sub retry plus a DLQ, and idempotency on `(generation, sha256)`. *DR:* **partial by choice.** Terraform can recreate the single-region hot path elsewhere in hours; the priced upgrade is dual-region GCS plus warm GKE and Cloud Run capacity in a second region. This is a stated gap, not active-active DR |
 | **Efficient** | Signed URLs remove the API payload hop; separate landing buckets prevent duplicate Kafka-path triggers; Kafka retains raw image records only briefly; BigQuery partition pruning and clustering; Standard storage avoids Nearline minimum-duration charges on day-7 deletion |
 | **Low Latency** | Clients write directly to GCS rather than through a proxy; bucket, compute and dataset are colocated in one region; the global load balancer terminates TLS at the nearest Google edge; BI Engine keeps hot partitions in memory so dashboards answer sub-second. **Caveat:** Cloud Run cold starts add roughly a second on the first request after idle. `min-instances = 1` removes it on `upload-api` at the cost of one always-warm instance; the processor accepts it, because an asynchronous pipeline does not care |
@@ -381,7 +373,7 @@ here, because a design document should be readable without a second file open:
 | S3.11 | **The 7-day purge is two mechanisms** — GCS lifecycle for the images, BigQuery partition expiration for the metadata |
 | S3.12 | **Uploads use signed URLs**; bytes never transit the API |
 | S3.13 | **Terraform is validated, never applied.** No GCP project or credential exists here. Nothing in this document has been deployed |
-| S3.14 | **The architecture ships as editable draw.io, rendered PNG and Mermaid.** The recommended submission view is a three-diagram set: high-level, detailed data flow, and detailed security/operations/resilience |
+| S3.14 | **The architecture ships as exactly three editable draw.io diagrams.** The set comprises a high-level view, detailed data flow, and detailed security/operations/resilience |
 
 Additional assumptions specific to this document, none of which are in `assumptions.md` because
 they are illustrative rather than settled:
@@ -389,12 +381,13 @@ they are illustrative rather than settled:
 | Assumption | Why it is here |
 |---|---|
 | **Region: `asia-southeast1` (Singapore)** | The company is treated as Singapore-based. Nothing in the design depends on the specific region; it depends on all data-plane resources sharing one, for latency and egress |
-| **Volume: ~100,000 images/day, ~3 MB average** | Used only to make the Kafka arithmetic in `architecture.md` §3.1 and the storage estimate in §7 concrete. Both conclusions hold across two orders of magnitude either way |
+| **Volume: ~100,000 images/day, ~3 MB average** | Used only to make the storage estimate in §7 concrete; it is illustrative, not supplied by the brief |
 | **Processing is CPU-bound, not GPU-bound, and completes in seconds per image** | This is what makes Cloud Run the right host. If it were sustained GPU inference, or minutes per image, GKE with a GPU node pool or Cloud Run Jobs would displace it. Stated because it is the assumption that would most change the design if wrong |
 | **Analysts are internal employees with Google identities** | Lets Looker Studio and BigQuery share one identity plane with no second credential store. External analysts would need a different access model |
 | **Images are not served publicly** | There is no CDN in the design. If processed images were served to end users, Cloud CDN in front of the derived bucket would be the addition |
 | **The 7 days is a compliance ceiling on retention, not a guaranteed availability window** | Decides the partition-expiration edge case in §4: if it is a hard ceiling, set 6 days |
 | **The initial deployment is single-region with partial DR** | Multi-zone services tolerate a zone failure; a regional failure has an hours-level recovery objective through infrastructure recreation, not active-active failover |
+| **Traffic shape and request volume are unspecified** | The brief requires scaling to user demand but supplies no arrival pattern, concurrency or throughput. Pub/Sub and autoscaling are retained for decoupling and capacity control. After measurement, continuously high utilisation may justify Cloud Run minimum instances, committed-use discounts or moving the processor to GKE |
 
 ## 11. Things stated with less than full confidence
 
@@ -427,8 +420,7 @@ shape of the architecture.
 - **Cloud Run GPU region availability** is still quoted from memory in §3. Not load-bearing, but
   confirm it if the processing profile turns out to need GPUs.
 - **Pub/Sub subscription message retention maximum** has changed over time. Set it explicitly in
-  Terraform rather than relying on the default, and do not assume the number in
-  `architecture.md` §5 without checking.
+  Terraform rather than relying on the default and verify the supported value before deployment.
 
 ## 12. Related
 

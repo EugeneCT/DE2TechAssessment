@@ -9,7 +9,7 @@ down this file; everything above that rule is a navigational index added on top 
 | 1 | Data pipeline | [`section1_data_pipeline/`](section1_data_pipeline/) | 4,999 input rows → **706 successful / 4,293 unsuccessful**; 144 tests passing |
 | 2 | PostgreSQL database + ER diagram + SQL | [`section2_database/`](section2_database/) | Dockerfile + DDL stand up the schema (6 tables, 3 views); 706 members · 40 manufacturers · 200 items · 500 item prices · 60,000 transactions · 180,504 line items; both required queries answered plus a price-change-impact query |
 | 3 (Design 1) | RBAC on the Section 2 database | [`section3_system_design/design1_database_access/`](section3_system_design/design1_database_access/) | 3 least-privilege roles (Logistics/Analytics/Sales); **32/32** grant cases proven against a running container |
-| 3 (Design 2) | GCP image-processing architecture | [`section3_system_design/design2_cloud_architecture/`](section3_system_design/design2_cloud_architecture/) | Diagram (draw.io/PNG/Mermaid) + written design + Terraform (53 resources) — **validated, never applied** |
+| 3 (Design 2) | GCP image-processing architecture | [`section3_system_design/design2_cloud_architecture/`](section3_system_design/design2_cloud_architecture/) | Three editable draw.io diagrams + written design + Terraform (53 resources) — **validated, never applied** |
 
 **[`assumptions.md`](assumptions.md)** is the register of every judgment call made across all
 four deliverables — what was ambiguous, what was decided, why, and how to verify it. Read it

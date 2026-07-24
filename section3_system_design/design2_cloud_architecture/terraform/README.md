@@ -8,9 +8,9 @@ resource named in this directory exists anywhere. Treat every claim below as "th
 internally consistent and schema-correct," not as "this infrastructure works" or "this was
 tested against real GCP."
 
-This Terraform is the code encoding of the design in [`../README.md`](../README.md) and
-[`../architecture.md`](../architecture.md). Read those first — this file explains how the `.tf`
-files map onto that design and what running them offline actually proved.
+This Terraform is the code encoding of the design in [`../README.md`](../README.md) and its
+[three-diagram set](../mcp_generated_architecture/). Read those first — this file
+explains how the `.tf` files map onto that design and what running them offline actually proved.
 
 ## What this does and does not do
 
@@ -138,7 +138,8 @@ record, in order:
 
 ## How the files map to the architecture diagram
 
-Referencing [`../architecture.md`](../architecture.md)'s data-plane and control-plane Mermaid
+Referencing the [detailed data-flow](../mcp_generated_architecture/gcp_image_platform_detailed_data_flow_edited.drawio)
+and [security/operations](../mcp_generated_architecture/gcp_image_platform_detailed_security_operations_v2_edited.drawio)
 diagrams:
 
 | Diagram node(s) | File |
