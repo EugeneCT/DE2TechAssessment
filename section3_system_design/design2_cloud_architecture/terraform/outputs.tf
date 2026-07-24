@@ -88,3 +88,8 @@ output "managed_kafka_connect_cluster" {
   description = "Google-managed Kafka Connect cluster bridging image-landed to Pub/Sub."
   value       = google_managed_kafka_connect_cluster.images.id
 }
+
+output "upload_api_load_balancer_ip" {
+  description = "Global IPv4 address to publish in DNS for the upload API certificate."
+  value       = google_compute_global_address.upload_api.address
+}

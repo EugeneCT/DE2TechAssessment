@@ -14,9 +14,8 @@ resource "google_cloud_run_v2_service" "upload_api" {
   project  = var.project_id
   location = var.region
 
-  # Public-facing: reachable directly (and, in a full deployment, via the external LB noted
-  # above). Distinct from image-processor's internal-only ingress below.
-  ingress = "INGRESS_TRAFFIC_ALL"
+  # Public traffic enters through the external HTTPS load balancer/Cloud Armor edge.
+  ingress = "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
 
   template {
     service_account = google_service_account.upload_api.email

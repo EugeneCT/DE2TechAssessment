@@ -1,6 +1,7 @@
 locals {
   required_services = toset([
     "artifactregistry.googleapis.com",
+    "containeranalysis.googleapis.com",
     "bigquery.googleapis.com",
     "cloudkms.googleapis.com",
     "compute.googleapis.com",

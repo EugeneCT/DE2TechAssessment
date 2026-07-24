@@ -83,6 +83,12 @@ variable "image_processor_max_instances" {
   default     = 50
 }
 
+variable "upload_api_domain" {
+  description = "DNS name mapped to the HTTPS load balancer for upload-api. The certificate remains pending until DNS points at the allocated address."
+  type        = string
+  default     = "upload-api.example.com"
+}
+
 variable "analysts_group_email" {
   description = "Google Group for read-only analysts (README.md §5: IAM bindings go on Google Groups, never individuals). Placeholder domain — replace with the real identity-provider group before applying."
   type        = string

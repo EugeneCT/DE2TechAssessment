@@ -21,6 +21,9 @@ this assessment workspace has no GCP project or credentials.
 - a private-node regional GKE cluster and autoscaling node pool for the company-managed Kafka
   Streams workload, plus Workload Identity and its least-privilege storage/Kafka grants;
 - upload and image-processing Cloud Run services;
+- a global HTTPS load balancer, managed certificate, serverless NEG and Cloud Armor rate-limit
+  policy in front of the upload API;
+- Binary Authorization attestor/note/policy requiring CI attestations for the GKE cluster;
 - Pub/Sub event, retry and dead-letter routing with authenticated push;
 - separate BigQuery business and raw-DLQ tables, seven-day partition expiry, and an authorized
   analyst view;
@@ -39,7 +42,11 @@ build application source.
 3. An organization Access Context Manager policy ID only when VPC Service Controls is enabled.
 4. A separately bootstrapped GCS Terraform-state bucket. A backend cannot safely create the
    bucket that stores its own state.
-5. Sufficient regional quota for Managed Kafka, Kafka Connect, GKE and Cloud Run.
+5. DNS control for `upload_api_domain`; Google-managed certificate provisioning waits until the
+   hostname resolves to the Terraform-created global load-balancer IP.
+6. A CI attestation signer with permission to sign the Binary Authorization attestor before the
+   first GKE workload rollout.
+7. Sufficient regional quota for Managed Kafka, Kafka Connect, GKE and Cloud Run.
 
 Copy `terraform.tfvars.example`, replace every placeholder, then run:
 
