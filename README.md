@@ -6,7 +6,7 @@ down this file; everything above that rule is a navigational index added on top 
 
 | # | Deliverable | Directory | Headline result |
 |---|---|---|---|
-| 1 | Data pipeline | [`section1_data_pipeline/`](section1_data_pipeline/) | 4,999 input rows → **706 successful / 4,293 unsuccessful**; 144 tests passing |
+| 1 | Data pipeline | [`section1_data_pipeline/`](section1_data_pipeline/) | 4,999 input rows → **706 successful / 4,293 unsuccessful**; 171 tests passing, ruff + mypy clean, verified on Python 3.11-3.14 |
 | 2 | PostgreSQL database + ER diagram + SQL | [`section2_database/`](section2_database/) | Dockerfile + DDL stand up the schema (6 tables, 3 views); 706 members · 40 manufacturers · 200 items · 500 item prices · 60,000 transactions · 180,504 line items; both required queries answered plus a price-change-impact query |
 | 3 (Design 1) | RBAC on the Section 2 database | [`section3_system_design/design1_database_access/`](section3_system_design/design1_database_access/) | 3 least-privilege roles (Logistics/Analytics/Sales); **32/32** grant cases proven against a running container |
 | 3 (Design 2) | GCP image-processing architecture | [`section3_system_design/design2_cloud_architecture/`](section3_system_design/design2_cloud_architecture/) | Three editable draw.io diagrams with JPG exports + written design + Terraform (53 resources) — **validated, never applied** |
@@ -37,8 +37,9 @@ docker build -f section1_data_pipeline/Dockerfile.test -t section1-tests . && do
 ```
 
 The same pytest checks run automatically through
-[`tests.yml`](.github/workflows/tests.yml) on every push and pull request: 144 Section 1
-pipeline tests and 32 Section 3 database-access tests.
+[`tests.yml`](.github/workflows/tests.yml) on every push and pull request: ruff and mypy,
+the 171 Section 1 pipeline tests across Python 3.11, 3.12, 3.13 and 3.14, the Airflow DAG
+structure checks, and the 32 Section 3 database-access tests.
 
 ---
 

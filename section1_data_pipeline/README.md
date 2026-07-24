@@ -30,7 +30,7 @@ identical regardless of how a run is triggered.
 cd section1_data_pipeline
 python -m venv .venv
 source .venv/bin/activate
-pip install -e .
+pip install -e ".[dev]"
 cp ../applications_dataset_1.csv ../applications_dataset_2.csv data/incoming/
 python -m membership_pipeline
 ```
@@ -57,15 +57,16 @@ files into `data/archive/<batch-id>/`.
 **The editable install (`pip install -e .`) is required, not optional.**
 `pyproject.toml` sets `pythonpath = ["src"]` under `[tool.pytest.ini_options]` —
 that entry only applies to `pytest`. It does not put `src/` on `sys.path` for a
-plain `python` invocation. Run `pip install -r requirements.txt` alone and the
-test suite still passes, but `python -m membership_pipeline` — the command a
-grader runs first — fails with `ModuleNotFoundError: No module named
-'membership_pipeline'`. `pip install -e .` also pulls the pinned dependencies
-declared in `pyproject.toml` (`polars==1.43.0`, `email-validator==2.3.0`,
-`nameparser==1.4.0`), so it
-replaces the `requirements.txt` step rather than adding to it; `requirements.txt`
-exists for tooling that reads it directly (e.g. some CI/IDE integrations) and pins
-the same versions plus `pytest`.
+plain `python` invocation, so without the install `python -m membership_pipeline`
+— the command a grader runs first — fails with `ModuleNotFoundError: No module
+named 'membership_pipeline'`.
+
+`pyproject.toml` is the only place dependencies are pinned. `pip install -e .`
+gives the three runtime pins (`polars==1.43.0`, `email-validator==2.3.0`,
+`nameparser==1.4.0`); `pip install -e ".[dev]"` adds the test and lint tooling
+(`pytest`, `ruff`, `mypy`). There is deliberately no `requirements.txt`: a second
+file pinning the same packages could drift from this one, and the Docker test
+image would then verify different versions than a developer runs locally.
 
 `python -m membership_pipeline` processes whatever is in `data/incoming/`, prints
 a one-line summary (`batch=... in=... successful=... unsuccessful=... skipped=...`),
@@ -143,11 +144,12 @@ section1_data_pipeline/
 │   ├── duplicates/<batch-id>/   # files skipped as already-processed, same hashed-name scheme
 │   └── .processed_ledger.jsonl   # append-only JSONL record of every processed file's checksum
 ├── docker-compose.yaml   # postgres + airflow-init/webserver/scheduler for the DAG
-├── Dockerfile.test       # reproducible Python 3.14 image for the pytest suite
+├── Dockerfile.test       # pytest image; PYTHON_VERSION build arg drives the CI matrix
 ├── Dockerfile.test.dockerignore  # limits its root build context to tests, source, and input CSVs
+├── Dockerfile.dagcheck   # Airflow image for the DAG structure tests
+├── Dockerfile.dagcheck.dockerignore
 ├── .env.example          # local UID and Airflow web-login variables; copy to .env
-├── pyproject.toml        # package metadata, pinned deps, pytest config
-└── requirements.txt      # same pinned deps for tools that read this file directly
+└── pyproject.toml        # package metadata, pinned deps, pytest/ruff/mypy config
 ```
 
 Every processing function lives in `src/membership_pipeline`, decoupled from
@@ -451,16 +453,29 @@ should expect a loud failure, not a silent skip of that one file.
 ## 9. Testing
 
 `pyproject.toml`'s `dependencies` list only `polars`, `email-validator`, and
-`nameparser` — the packages the pipeline itself imports — so `pip install -e .`
-alone does not install `pytest`. Install it too before running the suite:
+`nameparser` — the packages the pipeline itself imports. The test and lint
+tooling lives in the `dev` extra:
 
 ```bash
 cd section1_data_pipeline
-pip install pytest   # or: pip install -r requirements.txt (also has pytest pinned)
+pip install -e ".[dev]"
 pytest tests/ -q
 ```
 
-144 tests, all passing. Every test that touches data works against an isolated
+171 passing and 1 skipped. The skip is `tests/test_dag.py`, which needs Airflow:
+it is a dependency of the orchestration layer rather than of the package, so the
+DAG tests skip here and run in their own CI job against
+`apache/airflow:2.10.5` — the same image the local stack uses.
+
+Lint and type checks run from the same config:
+
+```bash
+ruff check .
+mypy          # the package under full `strict`; see pyproject for the
+              # documented per-module relaxations for tests and the DAG
+```
+
+Every test that touches data works against an isolated
 `tmp_path` data root (see `tests/conftest.py`'s `data_root`/`config`/
 `real_datasets` fixtures) — no test reads or writes the real `data/` directory,
 so running the suite never disturbs the committed processed datasets.

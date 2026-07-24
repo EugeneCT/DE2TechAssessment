@@ -595,11 +595,29 @@ written design, and Terraform that is **validated but never applied** (53 resour
 
 ## Open items
 
-**A3 has no runtime guard.** The format-family convention is verified against the supplied data
-but is not re-checked per batch. A future file that switched convention would be caught for the
-~61% of rows carrying a day above 12, and would parse silently wrong for the rest.
+**A3 now has a runtime guard — implemented.** This was previously listed here as unbuilt.
 
-The proposed fix is a batch-level assertion that re-derives the discriminator from each incoming
-file — per family, that the month-position field never exceeds 12 and the day-position field
-sometimes does — and fails the run on contradiction. This converts A3 from "true when I checked"
-into "checked every hour". Not yet implemented.
+*Ambiguity.* `transform.DOB_FORMATS` reads the separator as the day/month signal: slash means
+month-first, dash means day-first. Measured across both supplied datasets, 1,495 rows prove that
+convention and **zero contradict it** — 760 slash rows have a second field above 12, and 735 dash
+rows have a first field above 12, neither of which is readable as a month. The remaining 978 rows
+have both fields at 12 or under and are *assumed*, not proven.
+
+*Decision.* A batch-level guard, `pipeline.check_dob_parse_rate`, rather than the per-file
+discriminator re-derivation proposed earlier. A flipped convention breaks the assumption two ways
+at once: rows with a day above 12 stop parsing, and rows with both fields under 13 parse *silently
+wrong*. The second is undetectable per row, so the guard watches the first — which is detectable
+only in aggregate — to catch the second.
+
+*Evidence.* The supplied data has a `dob_unparseable` rate of **0.0%**; a flipped convention would
+put it near **30%** (1,495 of 4,999). The default threshold of 10% (`MAX_DOB_UNPARSEABLE_RATE`)
+sits far from both. The guard runs *before* publication, so a suspect batch writes no successful
+file, no unsuccessful file and no ledger entry, and its inputs stay in the drop folder for replay.
+
+*If wrong.* A threshold set too low fails a legitimately dirty batch; too high and a convention
+flip ships. Both are one environment variable away, and the error text names the counts and the
+suspected cause.
+
+*Verify.* `pytest tests/test_dob_guard.py -q` → 13 passed. The suite includes an end-to-end batch
+written in the flipped convention, and the guard was mutation-tested: deleting it fails 3 tests,
+and merely moving it after the writes still fails the one asserting nothing was published.
