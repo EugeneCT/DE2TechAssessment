@@ -3,8 +3,8 @@
 -- Business question: which 10 members have spent the most money with us?
 -- "Spending" sums transaction_items.line_price, a generated column
 -- (quantity * unit_price snapshotted at time of sale -- see 01_schema.sql's file
--- header and assumptions.md S2.4). It is never recomputed from items.cost, which is
--- mutable and would silently reprice historical orders as catalogue prices change.
+-- header and assumptions.md S2.4). It is never recomputed from the catalogue price in
+-- item_prices, which would silently reprice historical orders every time an item reprices.
 --
 -- Governing assumption: assumptions.md S2.12 -- spending counts status = 'completed'
 -- transactions only. A pending order isn't money spent yet, and a cancelled/refunded

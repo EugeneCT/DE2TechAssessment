@@ -126,7 +126,7 @@ choices. Full DDL: [`initdb/01_schema.sql`](initdb/01_schema.sql).
 |---|---|---|
 | `manufacturers` | One row per manufacturer | `manufacturer_name` is `UNIQUE`; nothing else references a manufacturer by name |
 | `members` | The 706 successful Section 1 applicants | Surrogate `member_id` primary key; `membership_id` is a non-unique, indexed business attribute (Section 4) |
-| `items` | The sales catalogue | `sku` is the unique natural key; `cost`/`weight_kg` are the current, mutable catalogue values; `is_active` soft-deletes a retired item |
+| `items` | The sales catalogue | `sku` is the unique natural key; `weight_kg` is the current, mutable catalogue value; price is not a column here — it lives in `item_prices`; `is_active` soft-deletes a retired item |
 | `transactions` | One row per order (header only, no lines) | `status` is `TEXT` + `CHECK`, gated with `completed_at` by a same-row constraint (`(status = 'completed') = (completed_at IS NOT NULL)`) |
 | `transaction_items` | Line items — one row per (transaction, item) | `unit_price`/`unit_weight_kg` are snapshotted at sale time; `line_price`/`line_weight_kg` are `GENERATED ALWAYS ... STORED` from `quantity * unit_*` |
 | `v_transaction_totals` (view, not a table) | Per-transaction `total_items_price` / `total_items_weight_kg`, computed live | `LEFT JOIN` + `COALESCE(..., 0)`, so a transaction with zero line items still appears, with zero totals, instead of vanishing from the view |
@@ -151,26 +151,68 @@ name-mangling workaround), `SUM(quantity)` would either merge distinct products 
 under-count a product's variants. `sku` gives each variant its own row and its own identity,
 so nothing is invented to make the query pass — the query passes because the model is right.
 
-**Price and weight snapshotted on line items.** `items.cost` and `items.weight_kg` are
-catalogue values and can change. If "top 10 members by spending" priced historical orders at
-today's `items.cost` instead of the price paid at the time, every past order would silently
-reprice whenever the catalogue changed, and yesterday's leaderboard would not match today's
-rerun over the same completed transactions. `transaction_items.unit_price`/`unit_weight_kg`
-are copied from `items` once, at insert time, and never updated afterward. Proven directly
-against the running database, inside a rolled-back transaction:
+**Price and weight snapshotted on line items.** Catalogue values change. `items.weight_kg` is
+mutable in place, and the catalogue price is a succession of `item_prices` intervals of which
+only one is open at a time. If "top 10 members by spending" priced historical orders at
+whichever price is current *today* instead of the price paid at the time, every past order
+would silently reprice whenever the catalogue changed, and yesterday's leaderboard would not
+match today's rerun over the same completed transactions.
+`transaction_items.unit_price`/`unit_weight_kg` are therefore written once, at insert time —
+`unit_price` from the `item_prices` interval covering the order's own `transacted_at` — and
+never updated afterward.
 
-```sql
-BEGIN;
-SELECT sum(total_items_price) FROM v_transaction_totals WHERE status = 'completed';
--- 96915559.47
-UPDATE items SET cost = cost * 2;
-SELECT sum(total_items_price) FROM v_transaction_totals WHERE status = 'completed';
--- 96915559.47  (unchanged)
-ROLLBACK;
+The seeded data demonstrates this on its own; nothing has to be mutated to show it. `SKU-00003`
+(`item_id` 3) repriced three times:
+
+```
+ item_price_id | unit_price |                    valid_period
+---------------+------------+-----------------------------------------------------
+             6 |     197.68 | (,"2025-01-22 00:00:00+00")
+             7 |     221.40 | ["2025-01-22 00:00:00+00","2025-07-23 12:00:00+00")
+             8 |     185.82 | ["2025-07-23 12:00:00+00","2026-01-22 00:00:00+00")
+             9 |     209.54 | ["2026-01-22 00:00:00+00",)
 ```
 
-Doubling every item's cost left the completed-transaction total exactly unchanged, because
-the totals are built from the snapshot on `transaction_items`, never from `items.cost`.
+`v_items_current` reports one price for it — the open interval's, `209.54`. Its line items
+report four, each one the price that was open on the day the order was placed:
+
+```sql
+SELECT ti.unit_price, count(*) AS line_items,
+       min(t.transacted_at)::date AS first_sold, max(t.transacted_at)::date AS last_sold
+FROM transaction_items ti JOIN transactions t USING (transaction_id)
+WHERE ti.item_id = 3
+GROUP BY ti.unit_price ORDER BY first_sold;
+
+ unit_price | line_items | first_sold | last_sold
+------------+------------+------------+------------
+     197.68 |        215 | 2024-07-23 | 2025-01-21
+     221.40 |        207 | 2025-01-22 | 2025-07-22
+     185.82 |        212 | 2025-07-25 | 2026-01-21
+     209.54 |        236 | 2026-01-22 | 2026-07-22
+```
+
+Every sale-date range falls inside its own interval's bounds, and 634 of those 870 line items
+are priced at something `v_items_current` no longer sells for. The same check across the whole
+table:
+
+```sql
+SELECT count(*) AS line_items_total,
+       count(*) FILTER (WHERE ti.unit_price <> c.selling_price) AS priced_off_todays_catalogue,
+       count(*) FILTER (WHERE ti.unit_price <> p.unit_price)    AS mispriced_vs_sale_time_interval
+FROM transaction_items ti
+JOIN transactions t    USING (transaction_id)
+JOIN v_items_current c ON c.item_id = ti.item_id
+JOIN item_prices p     ON p.item_id = ti.item_id AND p.valid_period @> t.transacted_at;
+
+ line_items_total | priced_off_todays_catalogue | mispriced_vs_sale_time_interval
+------------------+-----------------------------+---------------------------------
+           180504 |                       86355 |                               0
+```
+
+86,355 of 180,504 line items — 47.8% — carry a price that differs from today's catalogue price,
+and not one of the 180,504 disagrees with the interval that covered its own sale time. Under the
+old single mutable `cost` column this property could only be argued for by mutating the
+catalogue inside a rolled-back transaction; here it is a standing fact about the data.
 
 **Totals as a view, not columns.** `v_transaction_totals` computes `total_items_price` and
 `total_items_weight_kg` from `transaction_items` on every read. A stored total on
@@ -197,8 +239,23 @@ this schema uses) simply fail the moment any history exists — proven directly:
 ```
 DELETE FROM items WHERE item_id = 50;   -- item_id 50 is retired (is_active = FALSE) and has history
 ERROR:  update or delete on table "items" violates foreign key constraint
+        "item_prices_item_id_fkey" on table "item_prices"
+DETAIL:  Key (item_id)=(50) is still referenced from table "item_prices".
+```
+
+Two `RESTRICT` foreign keys now guard an item, and the delete is rejected by whichever
+Postgres checks first — here the one from `item_prices`. Clearing the price rows does not
+open a path through, which is the point:
+
+```
+BEGIN;
+DELETE FROM item_prices WHERE item_id = 50;
+DELETE 3
+DELETE FROM items WHERE item_id = 50;
+ERROR:  update or delete on table "items" violates foreign key constraint
         "transaction_items_item_id_fkey" on table "transaction_items"
 DETAIL:  Key (item_id)=(50) is still referenced from table "transaction_items".
+ROLLBACK;
 ```
 
 `is_active` is what actually implements "remove": Sales sets it `FALSE` (with
@@ -208,15 +265,17 @@ discontinued_at IS NOT NULL)` constraint keeps the two columns from disagreeing 
 an item is retired.
 
 **What was deliberately left out.** No payment table, no shipment table, no item categories,
-no price-history table, no audit table. Neither "payment" nor "shipping" appears anywhere in
+no audit table. Neither "payment" nor "shipping" appears anywhere in
 the brief — the only near-matches are inside the words "member*ship*" and
 "relation*ship*." A payment table would record a tender method and amount that nothing in the
 brief asks for (spending is `SUM(line_price)`, and excluding cancelled/refunded orders is
 already `transactions.status`); a shipment table would have to invent every column from
-scratch, since Section 1 supplies no address for a member. Item categories, a price-history
-table, and an audit table are all plausible in a larger system but are not required by
+scratch, since Section 1 supplies no address for a member. Item categories and an audit table
+are both plausible in a larger system but are not required by
 anything in the brief or Section 3, and adding them here would be schema for its own sake
-rather than schema for a requirement. This is recorded explicitly, rather than left implicit,
+rather than schema for a requirement. Price history is the one item that moved off this list:
+`item_prices` exists because the brief's "cost" is a fact with a validity period, and a single
+mutable column destroys the prior value on every write. This is recorded explicitly, rather than left implicit,
 because a five-table schema can otherwise read as under-scoped instead of as a scoping
 decision.
 
@@ -390,7 +449,7 @@ real output unmodified.
   content checksum over every `transaction_items` row joined to its parent transaction
   (`transaction_item_id, member_id, transaction_id, item_id, quantity, unit_price,
   unit_weight_kg`, ordered by `member_id, transaction_item_id` for a deterministic tiebreak —
-  see Section 8) came back identical across both — `78c25eef8ceb1b2012380e4247a8dae9`.
+  see Section 8) came back identical across both — `0ea5234f66c3f8ca1d9401917f6c445c`.
   `RESULTS.md` documents the same determinism check via row counts and full query output.
 - **Row counts** (verified against the running container during this task): 40 manufacturers,
   200 items, 706 members, 60,000 transactions, 180,504 transaction line items. Transaction
@@ -415,9 +474,10 @@ SELECT count(*), count(DISTINCT membership_id) FROM members;
 706 members, 705 distinct `membership_id` values — the `Williamson_2b72a` collision
 (Section 4) confirmed directly against the loaded data.
 
-**Price-snapshot proof.** Shown in full in Section 4: doubling every item's `cost` inside a
-rolled-back transaction leaves `SUM(total_items_price)` over completed transactions unchanged
-at `96915559.47`, before and after.
+**Price-snapshot proof.** Shown in full in Section 4, directly from the seeded data with
+nothing mutated: 86,355 of 180,504 line items carry a `unit_price` that differs from the
+price `v_items_current` sells that item for today, and 0 of 180,504 differ from the
+`item_prices` interval that covered their own `transacted_at`.
 
 **FK `RESTRICT` proof.** Shown in full in Section 4: `DELETE FROM items WHERE item_id = 50`
 (a retired item with transaction history) is rejected by the database with a foreign-key
@@ -445,5 +505,5 @@ is the table's own primary key, unique across all 180,504 rows, so adding it as 
 key removes every tie and makes the ordering — and therefore the checksum — deterministic by
 construction, not just by observation.
 
-Expected output: `78c25eef8ceb1b2012380e4247a8dae9` — obtained from two separate `--no-cache`
+Expected output: `0ea5234f66c3f8ca1d9401917f6c445c` — obtained from two separate `--no-cache`
 builds during this task and matched both times.

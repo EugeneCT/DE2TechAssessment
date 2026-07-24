@@ -127,8 +127,8 @@ the brief and was found by testing, not by reading documentation in the abstract
 false WHERE sku = '…'` failed with `permission denied for table items` until a column-level
 `SELECT` was added. The grant is kept to the minimum that lets Sales locate and check the item
 it's retiring — `item_id`, `sku`, `item_name` to find the row, `is_active`, `discontinued_at`
-to see its current state — deliberately excluding `cost`, `weight_kg`, and `manufacturer_id`,
-none of which "remove old items" needs to read.
+to see its current state — deliberately excluding `weight_kg` and `manufacturer_id`, neither
+of which "remove old items" needs to read.
 
 ### Sequences: checked, and correctly absent
 

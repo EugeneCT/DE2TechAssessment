@@ -96,6 +96,11 @@ ORDER BY gs;
 -- boundary(n+1) unbounded above. Consecutive intervals share a boundary exactly, so the
 -- tiling is contiguous by construction: no arithmetic can open a gap that would drop a
 -- line item out of the temporal join below.
+--
+-- ORDER BY g.gs, gsk.k for the same reason every other INSERT here has one: without it the
+-- insertion order is whatever the planner happens to produce, so item_price_id assignment is
+-- not *guaranteed* stable across builds -- which is precisely what the byte-identical-rebuild
+-- claim in this file's header rules out.
 INSERT INTO item_prices (item_id, unit_price, valid_period)
 SELECT
     i.item_id,
@@ -113,7 +118,8 @@ SELECT
     )
 FROM item_gen g
 JOIN items i ON i.sku = g.sku
-CROSS JOIN LATERAL generate_series(0, g.gs % 4) AS gsk(k);
+CROSS JOIN LATERAL generate_series(0, g.gs % 4) AS gsk(k)
+ORDER BY g.gs, gsk.k;
 
 -- Lookup helpers: map a dense 0-based index to an item_id / member_id. Built from the
 -- tables themselves (not hardcoded ranges) so the generation below is correct even if a

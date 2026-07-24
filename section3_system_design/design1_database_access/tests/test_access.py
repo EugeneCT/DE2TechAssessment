@@ -113,8 +113,8 @@ def sales_item() -> Iterator[None]:
 def inserted_sales_item() -> Iterator[None]:
     admin_sql("DELETE FROM items WHERE sku = 'SKU-VERIFY-UPDATE';")
     admin_sql(
-        "INSERT INTO items (sku, item_name, manufacturer_id, cost, weight_kg) "
-        "VALUES ('SKU-VERIFY-UPDATE', 'Verification Widget', 1, 19.99, 0.5);"
+        "INSERT INTO items (sku, item_name, manufacturer_id, weight_kg) "
+        "VALUES ('SKU-VERIFY-UPDATE', 'Verification Widget', 1, 0.5);"
     )
     yield
     admin_sql("DELETE FROM items WHERE sku = 'SKU-VERIFY-UPDATE';")
@@ -307,8 +307,8 @@ def test_sales_can_insert_item(sales_item: None) -> None:
             "sales_svc",
             "sales_svc_dev_only",
             "INSERT INTO items "
-            "(sku, item_name, manufacturer_id, cost, weight_kg) "
-            "VALUES ('SKU-VERIFY-001', 'Verification Widget', 1, 19.99, 0.5);",
+            "(sku, item_name, manufacturer_id, weight_kg) "
+            "VALUES ('SKU-VERIFY-001', 'Verification Widget', 1, 0.5);",
         )
     )
 

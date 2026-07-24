@@ -156,7 +156,7 @@ GRANT UPDATE (is_active, discontinued_at) ON items TO sales_role;
 -- false WHERE sku = '...'` failed with "permission denied for table items" until
 -- this grant was added. The column list is kept to what locating and retiring an
 -- item needs -- item_id/sku/item_name to find the row, is_active/discontinued_at
--- to check its current state -- deliberately excluding cost, weight_kg and
+-- to check its current state -- deliberately excluding weight_kg and
 -- manufacturer_id, which Sales' "remove old items" duty never needs to read.
 GRANT SELECT (item_id, sku, item_name, is_active, discontinued_at)
     ON items TO sales_role;
