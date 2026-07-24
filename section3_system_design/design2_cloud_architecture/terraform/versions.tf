@@ -1,5 +1,5 @@
 # Pinned deliberately (see README.md "Maintenance"): an unpinned provider is a drift source,
-# and this design's maintainability argument (§8 of ../architecture.md) rests on Terraform being
+# and this design's maintainability argument (§8 of ../README.md) rests on Terraform being
 # a reproducible sole writer of infrastructure.
 terraform {
   required_version = ">= 1.9.8, < 2.0.0"

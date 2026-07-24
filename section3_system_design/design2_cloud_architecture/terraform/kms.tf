@@ -2,9 +2,8 @@
 # README.md §6: "The key lifecycle belongs to the company. The key can be rotated, disabled or
 # destroyed independently of Google ... it gives the 7-day purge a hard backstop."
 #
-# NOT covered here: CMEK on Kafka Streams state volumes or supported managed Kafka storage.
-# The Kafka Streams/GKE/managed Kafka path is out of scope for this Terraform subset — see
-# terraform/README.md "What this does and does not do".
+# Workload-specific Kafka Streams state-volume encryption remains the responsibility of the
+# Kubernetes workload; the managed Kafka service uses its supported service-side encryption.
 
 data "google_project" "current" {
   project_id = var.project_id

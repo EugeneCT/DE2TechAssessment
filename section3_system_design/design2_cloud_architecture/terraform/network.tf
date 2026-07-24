@@ -1,9 +1,7 @@
 # architecture.md §6, "GKE → GCS / Pub/Sub / BigQuery: Private Google Access / Private Service
 # Connect — traffic to Google APIs stays on Google's network instead of egressing to the public
 # internet." This file covers the VPC, the private subnet, and Private Google Access. The GKE
-# node pools that would attach to this subnet are out of scope (see kms.tf header note) — the
-# subnet and PGA are still real, load-bearing prerequisites for the Cloud Run VPC egress wired up
-# in run.tf.
+# The private GKE node pool and Cloud Run VPC egress both attach to this subnet.
 
 resource "google_compute_network" "vpc" {
   name                    = "${var.name_prefix}-${var.environment}"

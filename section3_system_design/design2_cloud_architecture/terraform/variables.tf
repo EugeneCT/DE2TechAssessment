@@ -7,7 +7,7 @@ variable "project_id" {
 }
 
 variable "region" {
-  description = "Single region for all data-plane resources (architecture.md S3 assumption: asia-southeast1, treated as Singapore-based). Nothing in the design depends on the specific region, but everything must share one for latency and egress."
+  description = "Single region for all data-plane resources (README.md S3 assumption: asia-southeast1, treated as Singapore-based). Nothing in the design depends on the specific region, but everything must share one for latency and egress."
   type        = string
   default     = "asia-southeast1"
 }
@@ -25,7 +25,7 @@ variable "name_prefix" {
 }
 
 variable "purge_retention_days" {
-  description = "The 7-day purge window (architecture.md §6, assumption S3.11). Drives both the GCS lifecycle-delete age and the BigQuery partition expiration."
+  description = "The 7-day purge window (README.md §6, assumption S3.11). Drives both the GCS lifecycle-delete age and the BigQuery partition expiration."
   type        = number
   default     = 7
 
