@@ -52,11 +52,20 @@ FROM generate_series(1, 40) AS gs;
 -- ---------------------------------------------------------------------------
 -- items (200)
 -- sku is the natural key (assumptions.md S2.13); item_name is cosmetic and need not be
--- unique. cost/weight_kg span a wide, plausible retail range.
+-- unique. base price/weight_kg span a wide, plausible retail range.
 -- ---------------------------------------------------------------------------
-INSERT INTO items (sku, item_name, manufacturer_id, cost, weight_kg, is_active, discontinued_at)
+-- The three random() draws below stay in exactly the order they were in when cost
+-- lived on items (manufacturer_id, then price, then weight). Moving the price draw
+-- out of the INSERT and into a temp table, rather than deleting it, is what keeps
+-- setseed(0.42)'s stream position intact -- and therefore keeps every downstream
+-- draw, every row count, and query 2's answer identical to the previous seed.
+--
+-- A temp table rather than a CTE: a plain WITH referenced by two statements can be
+-- inlined and re-evaluated, silently giving each reader different random values.
+CREATE TEMP TABLE item_gen ON COMMIT DROP AS
 SELECT
-    'SKU-' || lpad(gs::text, 5, '0'),
+    gs,
+    'SKU-' || lpad(gs::text, 5, '0') AS sku,
     (ARRAY[
         'Aurora','Nimbus','Vertex','Zenith','Pulse','Halo','Nova','Ember','Quartz','Drift',
         'Cascade','Summit','Orbit','Lumen','Fable','Ridge','Harbor','Meridian','Solace','Terra'
@@ -67,13 +76,44 @@ SELECT
         'Running Shoe','Jacket','Watch','Headphones','Speaker','Camera','Monitor','Keyboard','Mouse',
         'Office Chair','Desk Lamp'
     ])[1 + ((gs - 1) % 20)]
-    || ' ' || (100 + gs)::text,
-    1 + floor(random() * (SELECT count(*) FROM manufacturers))::int,
-    round((5 + random() * 495)::numeric, 2),
-    round((0.05 + random() * 24.95)::numeric, 3),
-    TRUE,
-    NULL
+    || ' ' || (100 + gs)::text AS item_name,
+    1 + floor(random() * (SELECT count(*) FROM manufacturers))::int AS manufacturer_id,
+    round((5 + random() * 495)::numeric, 2)                         AS base_price,
+    round((0.05 + random() * 24.95)::numeric, 3)                    AS weight_kg
 FROM generate_series(1, 200) AS gs;
+
+INSERT INTO items (sku, item_name, manufacturer_id, weight_kg, is_active, discontinued_at)
+SELECT sku, item_name, manufacturer_id, weight_kg, TRUE, NULL
+FROM item_gen
+ORDER BY gs;
+
+-- Price intervals, derived deterministically from gs -- no random() is consumed here,
+-- so the stream is untouched. gs % 4 gives 0..3 changes, so a quarter of the catalogue
+-- never reprices at all (a single unbounded interval), which is the case that keeps the
+-- open-interval lookup honest for items with no history.
+--
+-- Interval k spans [boundary(k), boundary(k+1)), with boundary(0) unbounded below and
+-- boundary(n+1) unbounded above. Consecutive intervals share a boundary exactly, so the
+-- tiling is contiguous by construction: no arithmetic can open a gap that would drop a
+-- line item out of the temporal join below.
+INSERT INTO item_prices (item_id, unit_price, valid_period)
+SELECT
+    i.item_id,
+    round(g.base_price * (ARRAY[1.00, 1.12, 0.94, 1.06])[k + 1], 2),
+    tstzrange(
+        CASE WHEN k = 0 THEN NULL
+             ELSE (SELECT as_of FROM seed_anchor) - interval '730 days'
+                  + ((730.0 * k / ((g.gs % 4) + 1))::double precision * interval '1 day')
+        END,
+        CASE WHEN k = (g.gs % 4) THEN NULL
+             ELSE (SELECT as_of FROM seed_anchor) - interval '730 days'
+                  + ((730.0 * (k + 1) / ((g.gs % 4) + 1))::double precision * interval '1 day')
+        END,
+        '[)'
+    )
+FROM item_gen g
+JOIN items i ON i.sku = g.sku
+CROSS JOIN LATERAL generate_series(0, g.gs % 4) AS gsk(k);
 
 -- Lookup helpers: map a dense 0-based index to an item_id / member_id. Built from the
 -- tables themselves (not hardcoded ranges) so the generation below is correct even if a
@@ -155,23 +195,44 @@ ORDER BY tp.seq;
 -- construction rather than by ON CONFLICT DO NOTHING (which would silently under-fill
 -- transactions that happened to roll a collision).
 --
--- unit_price / unit_weight_kg are copied from items.cost / items.weight_kg *at insert
--- time* -- this is the snapshot the schema comment and assumptions.md S2.4 require.
+-- unit_price is snapshotted from the item_prices interval covering the transaction's own
+-- transacted_at, and unit_weight_kg from items.weight_kg, both *at insert time* -- this is
+-- the snapshot the schema comment and assumptions.md S2.4 require.
 -- transaction_id = tp.seq: see the comment on tx_plan above for why that equivalence
 -- holds.
+--
+-- quantity is drawn by random() in this step's target list. Adding a fourth join could
+-- change the scan order and therefore which row gets which draw, so the draws happen
+-- first, in a statement whose shape matches the pre-item_prices one, and pricing happens
+-- second with no random() in it -- the same idiom tx_plan already uses.
 -- ---------------------------------------------------------------------------
-INSERT INTO transaction_items (transaction_id, item_id, quantity, unit_price, unit_weight_kg)
+CREATE TEMP TABLE ti_plan ON COMMIT DROP AS
 SELECT
     tp.seq,
     ii.item_id,
-    1 + floor(random() * 5)::int,
-    it.cost,
-    it.weight_kg
+    1 + floor(random() * 5)::int AS quantity,
+    it.weight_kg,
+    tp.transacted_at
 FROM tx_plan tp
 CROSS JOIN LATERAL generate_series(0, tp.item_count - 1) AS gs(j)
 JOIN item_index ii ON ii.idx = (tp.base_offset + gs.j * 7) % (SELECT n FROM item_meta)
 JOIN items it ON it.item_id = ii.item_id
 ORDER BY tp.seq, gs.j;
+
+-- No random() below this line for line items: the price comes from whichever interval
+-- contains the transaction's own timestamp. This is the snapshot assumptions.md S2.4
+-- requires, and it is now a real lookup rather than a copy of a single mutable column.
+INSERT INTO transaction_items (transaction_id, item_id, quantity, unit_price, unit_weight_kg)
+SELECT
+    tip.seq,
+    tip.item_id,
+    tip.quantity,
+    p.unit_price,
+    tip.weight_kg
+FROM ti_plan tip
+JOIN item_prices p ON p.item_id = tip.item_id
+                  AND p.valid_period @> tip.transacted_at
+ORDER BY tip.seq, tip.item_id;
 
 -- ---------------------------------------------------------------------------
 -- Retire the 10 best-selling items. Ordering by line-item count (not item_id) makes
@@ -196,6 +257,8 @@ DO $$
 DECLARE
     tx_count             BIGINT;
     ti_count             BIGINT;
+    unpriced_items       BIGINT;
+    price_rows           BIGINT;
     retired_with_history BIGINT;
 BEGIN
     SELECT count(*) INTO tx_count FROM transactions;
@@ -204,8 +267,19 @@ BEGIN
     END IF;
 
     SELECT count(*) INTO ti_count FROM transaction_items;
-    IF ti_count NOT BETWEEN 150000 AND 210000 THEN
-        RAISE EXCEPTION 'sales seed: transaction_items count % is outside the expected ~180,000 range', ti_count;
+    IF ti_count <> 180504 THEN
+        RAISE EXCEPTION 'sales seed: expected exactly 180504 transaction_items, found % -- a gap in the item_prices interval tiling drops rows through the temporal join silently, so this is an equality check, not a range', ti_count;
+    END IF;
+
+    SELECT count(*) INTO unpriced_items FROM items i
+    WHERE NOT EXISTS (SELECT 1 FROM item_prices p WHERE p.item_id = i.item_id);
+    IF unpriced_items <> 0 THEN
+        RAISE EXCEPTION 'sales seed: % item(s) have no price row and are unsellable', unpriced_items;
+    END IF;
+
+    SELECT count(*) INTO price_rows FROM item_prices;
+    IF price_rows <> 500 THEN
+        RAISE EXCEPTION 'sales seed: expected 500 item_prices rows (200 items, gs%%4+1 intervals each), found %', price_rows;
     END IF;
 
     SELECT count(*) INTO retired_with_history

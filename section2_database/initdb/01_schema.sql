@@ -11,8 +11,9 @@
 --     a natural-but-non-unique business attribute, indexed but not constrained unique.
 --
 --   * unit_price / unit_weight_kg on transaction_items are snapshotted at time of sale,
---     not looked up live from items. items.cost is mutable; without the snapshot,
---     "top 10 members by spending" would reprice every past order at today's cost.
+--     not looked up live. Catalogue price lives in item_prices and changes over time;
+--     without the snapshot, "top 10 members by spending" would reprice every past order
+--     at whatever the item costs today.
 
 BEGIN;
 
@@ -66,7 +67,6 @@ CREATE TABLE items (
     item_name        TEXT NOT NULL,
     manufacturer_id  BIGINT NOT NULL REFERENCES manufacturers (manufacturer_id)
                          ON DELETE RESTRICT,
-    cost             NUMERIC(12, 2) NOT NULL CHECK (cost >= 0),
     weight_kg        NUMERIC(10, 3) NOT NULL CHECK (weight_kg > 0),
     -- Soft-delete flag: Section 3 lets the Sales team "remove old items", but a hard
     -- delete would orphan every historical transaction_items row that references it
