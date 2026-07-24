@@ -12,13 +12,14 @@ storage and reference." This database is that location — the `members` table i
 directly from Section 1's real output (706 successful applicants, `section1_data_pipeline/data/successful/successful_20260723T1000.csv`,
 copied into `seed/members.csv`), not a fabrication.
 
-The rest of the schema — manufacturers, items, transactions, transaction line items — models
-the sales side the brief describes: items have a name, manufacturer, cost, and weight;
-transactions belong to a member and contain items with a total price and total weight. None
-of that sales data exists anywhere in the brief's inputs, so it is generated deterministically
-(Section 7). The database is designed to answer the two required analyst queries (Section 6)
-and, per the brief's instruction to "design your database to account for a wide range of
-business use cases," a broader set of queries than just those two (Section 4).
+The rest of the schema — manufacturers, items, item prices, transactions, transaction line
+items — models the sales side the brief describes: items have a name, manufacturer, cost, and
+weight; transactions belong to a member and contain items with a total price and total weight.
+None of that sales data exists anywhere in the brief's inputs, so it is generated
+deterministically (Section 7). The database is designed to answer the two required analyst
+queries (Section 6) and, per the brief's instruction to "design your database to account for a
+wide range of business use cases," a broader set of queries than just those two (Section 4;
+`queries/03_price_change_impact.sql`).
 
 ## 2. Quick start
 
@@ -127,9 +128,12 @@ choices. Full DDL: [`initdb/01_schema.sql`](initdb/01_schema.sql).
 | `manufacturers` | One row per manufacturer | `manufacturer_name` is `UNIQUE`; nothing else references a manufacturer by name |
 | `members` | The 706 successful Section 1 applicants | Surrogate `member_id` primary key; `membership_id` is a non-unique, indexed business attribute (Section 4) |
 | `items` | The sales catalogue | `sku` is the unique natural key; `weight_kg` is the current, mutable catalogue value; price is not a column here — it lives in `item_prices`; `is_active` soft-deletes a retired item |
+| `item_prices` | Price history — one row per validity interval (500 rows) | `valid_period` is a `TSTZRANGE`; a GiST `EXCLUDE` constraint makes overlapping intervals for the same item unrepresentable, not just checkable |
 | `transactions` | One row per order (header only, no lines) | `status` is `TEXT` + `CHECK`, gated with `completed_at` by a same-row constraint (`(status = 'completed') = (completed_at IS NOT NULL)`) |
 | `transaction_items` | Line items — one row per (transaction, item) | `unit_price`/`unit_weight_kg` are snapshotted at sale time; `line_price`/`line_weight_kg` are `GENERATED ALWAYS ... STORED` from `quantity * unit_*` |
-| `v_transaction_totals` (view, not a table) | Per-transaction `total_items_price` / `total_items_weight_kg`, computed live | `LEFT JOIN` + `COALESCE(..., 0)`, so a transaction with zero line items still appears, with zero totals, instead of vanishing from the view |
+| `v_transaction_totals` (view) | Per-transaction `total_items_price` / `total_items_weight_kg`, computed live | `LEFT JOIN` + `COALESCE(..., 0)`, so a transaction with zero line items still appears, with zero totals, instead of vanishing from the view |
+| `v_items_current` (view) | Current catalogue price per item — the open `item_prices` interval | `INNER JOIN` to `item_prices` where `upper(valid_period) IS NULL`; an item with no open price row is not sellable and correctly does not appear |
+| `v_member_profile` (view) | Analytics' reduced-disclosure membership view (Section 3 design) | Withholds `email`, `mobile_no`, `date_of_birth`; retains `first_name`/`last_name` — data minimisation, not anonymisation |
 
 ## 4. Design decisions
 
@@ -276,7 +280,7 @@ anything in the brief or Section 3, and adding them here would be schema for its
 rather than schema for a requirement. Price history is the one item that moved off this list:
 `item_prices` exists because the brief's "cost" is a fact with a validity period, and a single
 mutable column destroys the prior value on every write. This is recorded explicitly, rather than left implicit,
-because a five-table schema can otherwise read as under-scoped instead of as a scoping
+because a six-table schema can otherwise read as under-scoped instead of as a scoping
 decision.
 
 ## 5. Indexes
@@ -358,18 +362,24 @@ LIMIT 10;
 ```
  member_id | membership_id | first_name | last_name | total_spent
 -----------+---------------+------------+-----------+-------------
-       510 | Delgado_f68ba | Nichole    | Delgado   |   218176.16
-       577 | Peck_723a2    | Jacqueline | Peck      |   206424.75
-       350 | Valdez_ddc44  | Crystal    | Valdez    |   205331.58
-       502 | Davis_dbcb2   | Erin       | Davis     |   191913.31
-        92 | Moore_6e3b7   | Jessica    | Moore     |   191271.34
-        17 | Hall_b302a    | Arthur     | Hall      |   190850.86
-       518 | Fuller_9068b  | Lori       | Fuller    |   187958.91
-        63 | Lynch_49515   | Joshua     | Lynch     |   187499.70
-       327 | Ruiz_e89df    | Teresa     | Ruiz      |   186625.26
-       704 | Wagner_83f4e  | Kristin    | Wagner    |   184132.68
+       510 | Delgado_f68ba | Nichole    | Delgado   |   223287.99
+       577 | Peck_723a2    | Jacqueline | Peck      |   212597.15
+       350 | Valdez_ddc44  | Crystal    | Valdez    |   210525.78
+       502 | Davis_dbcb2   | Erin       | Davis     |   198011.21
+        92 | Moore_6e3b7   | Jessica    | Moore     |   197047.30
+        17 | Hall_b302a    | Arthur     | Hall      |   193844.53
+        63 | Lynch_49515   | Joshua     | Lynch     |   193077.94
+       518 | Fuller_9068b  | Lori       | Fuller    |   192059.51
+       130 | Hunter_c76d0  | Danielle   | Hunter    |   190487.49
+       327 | Ruiz_e89df    | Teresa     | Ruiz      |   190252.13
 (10 rows)
 ```
+
+These totals sum the generated `line_price` (`quantity * unit_price`), and `unit_price` is
+now the price snapshotted from `item_prices` at each order's own `transacted_at` (Section 4)
+rather than a single mutable `items.cost` — every figure above moved accordingly when
+`item_prices` replaced that column, and was re-measured against a live run for this task
+(`queries/RESULTS.md`).
 
 "Spending" is read as completed orders only (`status = 'completed'`) — a pending order isn't
 money spent yet, and a cancelled or refunded one never became money spent.
