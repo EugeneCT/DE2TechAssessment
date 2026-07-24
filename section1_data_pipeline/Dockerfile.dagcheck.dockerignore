@@ -1,0 +1,10 @@
+# Deny-all, then allow exactly what the DAG check needs. No datasets: these tests
+# inspect DAG structure and never run a batch.
+**
+!section1_data_pipeline/pyproject.toml
+!section1_data_pipeline/src/
+!section1_data_pipeline/src/**
+!section1_data_pipeline/tests/
+!section1_data_pipeline/tests/**
+!section1_data_pipeline/dags/
+!section1_data_pipeline/dags/**

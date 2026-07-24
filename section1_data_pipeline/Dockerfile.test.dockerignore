@@ -1,8 +1,9 @@
+# Deny-all, then allow exactly what the test image needs, so the build context is
+# a handful of files rather than the whole repo (data/, .venv/, logs/, section2).
 **
 !applications_dataset_1.csv
 !applications_dataset_2.csv
 !section1_data_pipeline/pyproject.toml
-!section1_data_pipeline/requirements.txt
 !section1_data_pipeline/src/
 !section1_data_pipeline/src/**
 !section1_data_pipeline/tests/

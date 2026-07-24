@@ -1,0 +1,26 @@
+# Structural checks on the Airflow DAG, in an image that actually has Airflow.
+#
+# Airflow is a dependency of the orchestration layer, not of the pipeline
+# package, so it is deliberately absent from Dockerfile.test -- keeping the unit
+# suite fast and installable on four Python versions. tests/test_dag.py skips
+# itself where Airflow is missing and runs here, where it is present.
+#
+# Pinned to the same image the local stack runs (docker-compose.yaml), so this
+# checks the DAG against the Airflow it will actually execute on.
+FROM apache/airflow:2.10.5-python3.12
+
+USER root
+WORKDIR /workspace/section1_data_pipeline
+COPY section1_data_pipeline/pyproject.toml .
+COPY section1_data_pipeline/src/ src/
+COPY section1_data_pipeline/tests/ tests/
+COPY section1_data_pipeline/dags/ dags/
+RUN chown -R airflow /workspace
+USER airflow
+
+RUN pip install --no-cache-dir -e ".[dev]"
+
+# The base image's entrypoint routes arguments to the `airflow` CLI, so pytest
+# has to be invoked as the entrypoint rather than as a command.
+ENTRYPOINT ["pytest"]
+CMD ["tests/test_dag.py", "-q"]
