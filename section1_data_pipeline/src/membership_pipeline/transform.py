@@ -60,13 +60,16 @@ def _split_name(raw: str) -> dict[str, str]:
 
 _NAME_PARTS_DTYPE = pl.Struct({"core": pl.String, "first": pl.String, "last": pl.String})
 
-# One `map_elements` definition, shared by the three functions below via
-# `.struct.field(...)`, so `nameparser` is invoked once per row within a single
-# call to any of them, and the parsing logic itself has one source of truth.
-# Note: Polars does not common-subexpression-eliminate `map_elements` (Python
-# UDF) nodes, so combining e.g. first_name_expr() and last_name_expr() in the
-# same query still re-parses each name once per expression, not once overall --
-# acceptable per the 35us/row measurement, hence no memoisation cache here.
+# One `map_elements` definition, shared by the three accessors below via
+# `.struct.field(...)`, so the parsing logic has a single source of truth.
+#
+# Polars does not common-subexpression-eliminate `map_elements` (Python UDF)
+# nodes, so referencing this expression twice in one `with_columns` re-parses
+# every name twice. `add_derived_columns` therefore materialises it into a
+# column once and reads the fields off that column -- measured at 9,998 calls
+# for 4,999 rows before, 4,999 after. The accessors below are for single-column
+# use (and unit tests), where the question does not arise.
+_NAME_PARTS_COLUMN = "_name_parts"
 _NAME_PARTS_EXPR = pl.col("name").map_elements(_split_name, return_dtype=_NAME_PARTS_DTYPE)
 
 
@@ -110,17 +113,27 @@ def add_derived_columns(df: pl.DataFrame) -> pl.DataFrame:
     unsuccessful output stays diagnosable for downstream engineers. `date_of_birth`
     and `mobile_no` are overwritten with their cleaned forms below, so
     `raw_date_of_birth`/`raw_mobile_no` are emitted alongside them to preserve what
-    the applicant actually submitted -- every expression in this single
-    `with_columns` call is evaluated against the original frame, so aliasing over
-    `date_of_birth`/`mobile_no` here does not affect what the `raw_*` expressions see.
+    the applicant actually submitted -- every expression in the second
+    `with_columns` call is evaluated against the frame as it was before that call,
+    so aliasing over `date_of_birth`/`mobile_no` there does not affect what the
+    `raw_*` expressions see.
+
+    The name struct is materialised in its own first pass rather than being read
+    twice in the second one: `map_elements` is not common-subexpression-eliminated,
+    so deriving `first_name` and `last_name` from the shared expression directly
+    would run `nameparser` twice per row.
     """
-    return df.with_columns(
-        first_name_expr().alias("first_name"),
-        last_name_expr().alias("last_name"),
-        parse_dob_expr().alias("dob_parsed"),
-        pl.col("date_of_birth").alias("raw_date_of_birth"),
-        pl.col("mobile_no").alias("raw_mobile_no"),
-        formatted_dob_expr().alias("date_of_birth"),
-        normalised_mobile_expr().alias("mobile_no"),
-        above_18_expr().alias("above_18"),
+    return (
+        df.with_columns(_NAME_PARTS_EXPR.alias(_NAME_PARTS_COLUMN))
+        .with_columns(
+            pl.col(_NAME_PARTS_COLUMN).struct.field("first").alias("first_name"),
+            pl.col(_NAME_PARTS_COLUMN).struct.field("last").alias("last_name"),
+            parse_dob_expr().alias("dob_parsed"),
+            pl.col("date_of_birth").alias("raw_date_of_birth"),
+            pl.col("mobile_no").alias("raw_mobile_no"),
+            formatted_dob_expr().alias("date_of_birth"),
+            normalised_mobile_expr().alias("mobile_no"),
+            above_18_expr().alias("above_18"),
+        )
+        .drop(_NAME_PARTS_COLUMN)
     )
