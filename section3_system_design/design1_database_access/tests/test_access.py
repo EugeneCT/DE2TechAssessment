@@ -132,6 +132,27 @@ def future_table() -> Iterator[None]:
     admin_sql("DROP TABLE IF EXISTS zz_verify_future_table;")
 
 
+@pytest.fixture(scope="module")
+def priceless_item() -> Iterator[None]:
+    admin_sql(
+        "DELETE FROM item_prices WHERE item_id IN "
+        "(SELECT item_id FROM items WHERE sku = 'SKU-VERIFY-PRICE');"
+    )
+    admin_sql("DELETE FROM items WHERE sku = 'SKU-VERIFY-PRICE';")
+    admin_sql(
+        "INSERT INTO items (sku, item_name, manufacturer_id, weight_kg) "
+        "VALUES ('SKU-VERIFY-PRICE', 'Verify Fixture Item', 1, 1.000);"
+    )
+    yield
+    # FK on item_prices.item_id is ON DELETE RESTRICT: the price row must go
+    # before the item.
+    admin_sql(
+        "DELETE FROM item_prices WHERE item_id IN "
+        "(SELECT item_id FROM items WHERE sku = 'SKU-VERIFY-PRICE');"
+    )
+    admin_sql("DELETE FROM items WHERE sku = 'SKU-VERIFY-PRICE';")
+
+
 ALLOWED_CASES = [
     pytest.param(
         AccessCase(
@@ -157,6 +178,22 @@ ALLOWED_CASES = [
             "SELECT count(*) FROM transactions;",
         ),
         id="analytics-reads-transactions",
+    ),
+    pytest.param(
+        AccessCase(
+            "analytics_svc",
+            "analytics_svc_dev_only",
+            "SELECT count(*) FROM item_prices;",
+        ),
+        id="analytics-reads-item-prices",
+    ),
+    pytest.param(
+        AccessCase(
+            "analytics_svc",
+            "analytics_svc_dev_only",
+            "SELECT count(*) FROM v_items_current;",
+        ),
+        id="analytics-reads-v-items-current",
     ),
 ]
 
@@ -277,6 +314,56 @@ DENIED_CASES = [
         ),
         id="sales-cannot-create-table",
     ),
+    pytest.param(
+        AccessCase(
+            "logistics_svc",
+            "logistics_svc_dev_only",
+            "SELECT count(*) FROM item_prices;",
+        ),
+        id="logistics-cannot-read-item-prices",
+    ),
+    pytest.param(
+        AccessCase(
+            "logistics_svc",
+            "logistics_svc_dev_only",
+            "SELECT count(*) FROM v_items_current;",
+        ),
+        id="logistics-cannot-read-v-items-current",
+    ),
+    pytest.param(
+        AccessCase(
+            "sales_svc",
+            "sales_svc_dev_only",
+            "SELECT count(*) FROM item_prices;",
+        ),
+        id="sales-cannot-read-item-prices",
+    ),
+    pytest.param(
+        AccessCase(
+            "sales_svc",
+            "sales_svc_dev_only",
+            "SELECT count(*) FROM v_items_current;",
+        ),
+        id="sales-cannot-read-v-items-current",
+    ),
+    pytest.param(
+        AccessCase(
+            "analytics_svc",
+            "analytics_svc_dev_only",
+            "INSERT INTO item_prices (item_id, unit_price, valid_period) "
+            "SELECT item_id, 1.00, tstzrange('2000-01-01', '2000-02-01', '[)') "
+            "FROM items LIMIT 1;",
+        ),
+        id="analytics-cannot-insert-item-prices",
+    ),
+    pytest.param(
+        AccessCase(
+            "analytics_svc",
+            "analytics_svc_dev_only",
+            "UPDATE item_prices SET unit_price = 1.00;",
+        ),
+        id="analytics-cannot-update-item-prices",
+    ),
 ]
 
 
@@ -321,6 +408,82 @@ def test_sales_can_retire_item(inserted_sales_item: None) -> None:
             "UPDATE items SET is_active = false, discontinued_at = now() "
             "WHERE sku = 'SKU-VERIFY-UPDATE';",
         )
+    )
+
+
+def test_sales_reprice_and_update_denied_for_different_reasons(
+    priceless_item: None,
+) -> None:
+    """Two independent mechanisms enforce one policy on item_prices.
+
+    sales_role holds INSERT but not UPDATE. A second, overlapping interval for
+    an item that already has one is therefore denied by the EXCLUDE constraint
+    (23P01 exclusion_violation) -- the ACL check passes first -- while a bare
+    UPDATE is denied by the grant matrix (42501 insufficient_privilege). Routing
+    both through assert_denied (which only recognises InsufficientPrivilege)
+    would either misreport the first as a broken test rig or silently accept
+    either failure as proof of the other. This test asserts each SQLSTATE
+    individually and then asserts the two differ, so it fails if the two
+    mechanisms ever collapsed into one.
+    """
+    assert_allowed(
+        AccessCase(
+            "sales_svc",
+            "sales_svc_dev_only",
+            "INSERT INTO item_prices (item_id, unit_price, valid_period) "
+            "SELECT item_id, 42.00, tstzrange(NULL, NULL, '[)') "
+            "FROM items WHERE sku = 'SKU-VERIFY-PRICE';",
+        )
+    )
+
+    try:
+        execute_sql(
+            "sales_svc",
+            "sales_svc_dev_only",
+            "INSERT INTO item_prices (item_id, unit_price, valid_period) "
+            "SELECT item_id, 99.00, tstzrange('2026-01-01', NULL, '[)') "
+            "FROM items WHERE sku = 'SKU-VERIFY-PRICE';",
+        )
+    except psycopg.Error as error:
+        reprice_error = error
+    else:
+        pytest.fail(
+            "Privilege/constraint leak: sales_svc inserted a second, "
+            "overlapping price interval for an item that already has an "
+            "open one.",
+            pytrace=False,
+        )
+
+    try:
+        execute_sql(
+            "sales_svc",
+            "sales_svc_dev_only",
+            "UPDATE item_prices SET unit_price = 1.00;",
+        )
+    except psycopg.Error as error:
+        update_error = error
+    else:
+        pytest.fail(
+            "Privilege leak: sales_svc updated item_prices despite holding "
+            "no UPDATE grant.",
+            pytrace=False,
+        )
+
+    assert reprice_error.sqlstate == "23P01", (
+        "Expected the overlapping reprice to be rejected by the EXCLUDE "
+        "constraint (exclusion_violation, 23P01); got "
+        f"{type(reprice_error).__name__} ({reprice_error.sqlstate}) instead:\n"
+        f"{reprice_error}"
+    )
+    assert update_error.sqlstate == "42501", (
+        "Expected the UPDATE to be rejected by the grant matrix "
+        "(insufficient_privilege, 42501); got "
+        f"{type(update_error).__name__} ({update_error.sqlstate}) instead:\n"
+        f"{update_error}"
+    )
+    assert reprice_error.sqlstate != update_error.sqlstate, (
+        "The two-layer defence collapsed: the reprice denial and the UPDATE "
+        "denial must fail for different reasons, not the same SQLSTATE."
     )
 
 
