@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import polars as pl
 
 from membership_pipeline.config import Config
@@ -11,20 +9,9 @@ from membership_pipeline.pipeline import (
     hashed_filename,
     run_batch,
 )
+from tests.conftest import read_output
 
 BATCH = "20260723T1000"
-
-
-def read_output(path: Path | None) -> pl.DataFrame:
-    """Read a published batch output.
-
-    `BatchResult`'s output paths are `Path | None` because a batch that finds
-    nothing to process publishes nothing. Every caller here has just run a
-    non-empty batch, so the assert states that precondition once instead of
-    each call site silently assuming it.
-    """
-    assert path is not None, "a non-empty batch must publish both output files"
-    return pl.read_csv(path)
 
 
 def write_applications_csv(path, *rows):

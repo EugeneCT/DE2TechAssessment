@@ -48,6 +48,48 @@ FAILURE_COLUMNS: tuple[str, ...] = (
 )
 
 
+class SuspectBatchError(ValueError):
+    """A batch looks structurally wrong, not merely low-quality.
+
+    Distinct from an ordinary rejection: individual bad rows are expected and
+    are routed to the unsuccessful output. This is raised when the *shape* of
+    the failures suggests the pipeline is misreading the feed.
+    """
+
+
+def check_dob_parse_rate(unparseable: int, total: int, max_rate: float) -> None:
+    """Fail the batch if an implausible share of birthdays failed to parse.
+
+    `transform.DOB_FORMATS` resolves the ambiguous `dd?dd?yyyy` families by
+    separator: slash means month-first, dash means day-first. That convention is
+    proven for the 1,495 supplied rows whose day exceeds 12 and *assumed* for the
+    978 where both fields are 12 or under (A3 in /assumptions.md).
+
+    If a future batch flips the convention, the assumption breaks in two ways at
+    once. Rows with a day above 12 stop parsing -- loudly, but only into a
+    rejection count nobody is watching. Rows where both fields are 12 or under
+    parse *silently wrong*, minting a valid-looking membership ID from the wrong
+    birthday. The second failure is undetectable per-row; the first is only
+    detectable in aggregate. This check watches the first to catch the second.
+
+    On the supplied data the unparseable rate is 0.0%; a flipped convention
+    would put it near 30%. The default threshold of 10% sits far from both.
+    """
+    if total == 0 or unparseable == 0:
+        return
+    rate = unparseable / total
+    if rate >= max_rate:
+        raise SuspectBatchError(
+            f"{unparseable} of {total} rows ({rate:.1%}) have an unparseable birthday, "
+            f"at or above the {max_rate:.1%} threshold. This is the signature of the "
+            f"feed changing its day/month convention (see A3 in assumptions.md): rows "
+            f"with a day above 12 stop parsing, while rows with both fields under 13 "
+            f"parse silently wrong. Nothing was published. Confirm the convention in "
+            f"transform.DOB_FORMATS against the incoming files before rerunning; set "
+            f"MAX_DOB_UNPARSEABLE_RATE higher only once the data is understood."
+        )
+
+
 @dataclass
 class BatchResult:
     batch_id: str
@@ -197,6 +239,16 @@ def run_batch(
 
     processed = add_rejection_reasons(
         add_derived_columns(raw), config.email_domain_policy
+    )
+
+    # Before anything is published: a batch whose birthdays largely failed to
+    # parse is more likely to be misread than malformed. Raising here rather
+    # than after the writes means a suspect batch publishes nothing at all, and
+    # since archiving happens later the inputs stay in place for a clean replay.
+    check_dob_parse_rate(
+        unparseable=int(processed["dob_parsed"].is_null().sum()),
+        total=processed.height,
+        max_rate=config.max_dob_unparseable_rate,
     )
 
     successful = processed.filter(pl.col("rejection_reasons") == "").with_columns(

@@ -1,6 +1,7 @@
 import shutil
 from pathlib import Path
 
+import polars as pl
 import pytest
 
 from membership_pipeline.config import Config
@@ -32,3 +33,15 @@ def real_datasets(data_root: Path) -> Path:
     for dataset in RAW_DATASETS:
         shutil.copy(dataset, data_root / "incoming" / dataset.name)
     return data_root
+
+
+def read_output(path: Path | None) -> pl.DataFrame:
+    """Read a published batch output.
+
+    `BatchResult`'s output paths are `Path | None` because a batch that finds
+    nothing to process publishes nothing. Callers here have just run a non-empty
+    batch, so the assert states that precondition once rather than each call
+    site silently assuming it.
+    """
+    assert path is not None, "a non-empty batch must publish both output files"
+    return pl.read_csv(path)
