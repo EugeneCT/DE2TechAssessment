@@ -551,8 +551,8 @@ deliberate rather than overlooked.
 
 **Delivered.** Design 1's roles are applied to the running database and proven — 32 of 32 cases
 behave as designed, with every forbidden operation's real Postgres error captured. Design 2 ships
-exactly three editable draw.io architecture diagrams, a detailed written design, and Terraform
-that is **validated but never applied** (53 resources; `fmt`, `init` and
+exactly three editable draw.io architecture diagrams with matching JPG exports, a detailed
+written design, and Terraform that is **validated but never applied** (53 resources; `fmt`, `init` and
 `validate` all pass, `apply` is impossible without a GCP project).
 
 ### Design 1 — database access strategy
@@ -577,7 +577,7 @@ that is **validated but never applied** (53 resources; `fmt`, `init` and
 | S3.11 | **The 7-day purge needs two mechanisms, not one** | The brief says images *and their metadata*. GCS Object Lifecycle deletes the objects; BigQuery **partition expiration** deletes the metadata. A design that sets only the bucket rule leaves metadata behind indefinitely — a compliance miss that is easy to ship and hard to notice |
 | S3.12 | **Uploads use signed URLs; bytes never transit the API** | The API issues a signed URL and the client writes straight to GCS. Compute never handles the payload, so throughput is not bounded by container memory or request timeouts and egress is not paid twice |
 | S3.13 | **Terraform is written and validated, never applied** | There is no GCP project or credential here, so `apply` is impossible. **Done:** `fmt -check -recursive`, `init -backend=false` and `validate` were all run and all pass at Terraform 1.9.8 against google/google-beta 7.41.0, across 53 resources. The documentation states **validated, never applied** and never implies a deployment |
-| S3.14 | **The architecture ships as exactly three editable draw.io diagrams** | `.drawio` is one of the formats named by the brief. The three views are high-level architecture, detailed data flow, and detailed security/operations/resilience; no alternative diagram versions are included |
+| S3.14 | **The architecture ships as exactly three editable draw.io diagrams with matching JPG exports** | `.drawio` is one of the formats named by the brief and remains editable; JPG renders directly in the repository. The three views are high-level architecture, detailed data flow, and detailed security/operations/resilience |
 
 ---
 

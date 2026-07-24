@@ -14,7 +14,7 @@ matters.
 
 | File | What it is |
 |---|---|
-| [`mcp_generated_architecture/`](mcp_generated_architecture/) | **The complete diagram set for assessment:** exactly three editable draw.io files |
+| [`mcp_generated_architecture/`](mcp_generated_architecture/) | **The complete diagram set for assessment:** three editable draw.io files with matching JPG exports |
 | [`terraform/`](terraform/) | A validated, never-applied Terraform subset; see `terraform/README.md` for the implemented resources and deliberate omissions |
 | `README.md` | This file — the stakeholder concerns, the service trade-offs, the best-practice matrix, the assumptions |
 
@@ -22,13 +22,17 @@ matters.
 
 | Order | Diagram | Purpose |
 |---|---|---|
-| 1 | [`gcp_image_platform_mcp_v4_edited.drawio`](mcp_generated_architecture/gcp_image_platform_mcp_v4_edited.drawio) | Start here. Shows the two ingestion routes, the Google-managed Kafka boundary, the company-managed Kafka Streams application inside GKE, and the shared processing/analytics path |
-| 2 | [`gcp_image_platform_detailed_data_flow_edited.drawio`](mcp_generated_architecture/gcp_image_platform_detailed_data_flow_edited.drawio) | Adds event contracts, acknowledgement boundaries, idempotency, retry/DLQ handling and seven-day retention |
-| 3 | [`gcp_image_platform_detailed_security_operations_v2_edited.drawio`](mcp_generated_architecture/gcp_image_platform_detailed_security_operations_v2_edited.drawio) | Adds identity, private networking, encryption, software supply-chain controls, observability, multi-zone availability and regional recovery |
+| 1 | [`gcp_image_platform_mcp_v4_edited.drawio`](mcp_generated_architecture/gcp_image_platform_mcp_v4_edited.drawio) · [JPG](mcp_generated_architecture/gcp_image_platform_mcp_v4_edited.jpg) | Start here. Shows the two ingestion routes, the Google-managed Kafka boundary, the company-managed Kafka Streams application inside GKE, and the shared processing/analytics path |
+| 2 | [`gcp_image_platform_detailed_data_flow_edited.drawio`](mcp_generated_architecture/gcp_image_platform_detailed_data_flow_edited.drawio) · [JPG](mcp_generated_architecture/gcp_image_platform_detailed_data_flow_edited.jpg) | Adds event contracts, acknowledgement boundaries, idempotency, retry/DLQ handling and seven-day retention |
+| 3 | [`gcp_image_platform_detailed_security_operations_v2_edited.drawio`](mcp_generated_architecture/gcp_image_platform_detailed_security_operations_v2_edited.drawio) · [JPG](mcp_generated_architecture/gcp_image_platform_detailed_security_operations_v2_edited.jpg) | Adds identity, private networking, encryption, software supply-chain controls, observability, multi-zone availability and regional recovery |
 
 All three diagrams describe the **same flow** at different levels of detail. Full GCP service
 names are printed beside the icons so the diagrams do not assume that the assessor recognises
 provider symbols. No alternative diagram versions are included.
+
+### High-level architecture
+
+![GCP image-processing platform high-level architecture](mcp_generated_architecture/gcp_image_platform_mcp_v4_edited.jpg)
 
 ## 1. The brief, and what actually constrains the design
 
@@ -373,7 +377,7 @@ here, because a design document should be readable without a second file open:
 | S3.11 | **The 7-day purge is two mechanisms** — GCS lifecycle for the images, BigQuery partition expiration for the metadata |
 | S3.12 | **Uploads use signed URLs**; bytes never transit the API |
 | S3.13 | **Terraform is validated, never applied.** No GCP project or credential exists here. Nothing in this document has been deployed |
-| S3.14 | **The architecture ships as exactly three editable draw.io diagrams.** The set comprises a high-level view, detailed data flow, and detailed security/operations/resilience |
+| S3.14 | **The architecture ships as exactly three editable draw.io diagrams with matching JPG exports.** The set comprises a high-level view, detailed data flow, and detailed security/operations/resilience |
 
 Additional assumptions specific to this document, none of which are in `assumptions.md` because
 they are illustrative rather than settled:
