@@ -15,11 +15,19 @@ copied into `seed/members.csv`), not a fabrication.
 The rest of the schema — manufacturers, items, item prices, transactions, transaction line
 items — models the sales side the brief describes: items have a name, manufacturer, cost, and
 weight; transactions belong to a member and contain items with a total price and total weight.
+
+The brief's per-item "Cost" is the one attribute that is not a plain column. Price changes over a
+catalogue's life, and a single mutable column destroys the previous value on every write, so
+price lives in `item_prices` as one row per validity interval and
+[`v_items_current`](docs/er-diagram.md) puts all four brief attributes back in one place
+(`item_name`, `manufacturer_name`, `selling_price`, `weight_kg`). Weight stays a column on
+`items`: the brief ties it to Logistics' total-weight need, and line items already snapshot it.
+
 None of that sales data exists anywhere in the brief's inputs, so it is generated
 deterministically (Section 7). The database is designed to answer the two required analyst
 queries (Section 6) and, per the brief's instruction to "design your database to account for a
-wide range of business use cases," a broader set of queries than just those two (Section 4;
-`queries/03_price_change_impact.sql`).
+wide range of business use cases," a broader set of queries than just those two — Section 4, and
+the worked example in Section 6.3.
 
 ## 2. Quick start
 
@@ -78,7 +86,7 @@ that trusted `pg_isready` alone would read an empty `transaction_items`. Verifie
 with zero delay after `docker compose` reports the container `healthy` now returns the full row
 counts (706 members, 200 items, 180,504 line items), not `0` rows (`assumptions.md` S2.22).
 
-### Connect and run the two required queries
+### Connect and run the queries
 
 No `psql` client is required on the host — the container has one:
 
@@ -86,17 +94,21 @@ No `psql` client is required on the host — the container has one:
 docker exec -it -e PGPASSWORD=sales_admin_dev_only sales-db psql -U sales_admin -d sales
 ```
 
-Run the two required queries from the host, piping the file into the same client:
+Run the queries from the host, piping the file into the same client. The first two are the ones
+the brief asks for; the third is the worked example of the "wider range of business use cases"
+clause:
 
 ```bash
 docker exec -i -e PGPASSWORD=sales_admin_dev_only sales-db psql -U sales_admin -d sales \
   < queries/01_top_10_members_by_spending.sql
 docker exec -i -e PGPASSWORD=sales_admin_dev_only sales-db psql -U sales_admin -d sales \
   < queries/02_top_3_most_frequently_bought_items.sql
+docker exec -i -e PGPASSWORD=sales_admin_dev_only sales-db psql -U sales_admin -d sales \
+  < queries/03_price_change_impact.sql
 ```
 
-Both were run this way during this task; output matches Section 6 and `queries/RESULTS.md`
-exactly.
+All three were run this way against a freshly built container; output matches Section 6 and
+`queries/RESULTS.md` exactly.
 
 ### Compose (convenience alternative, not the primary artifact)
 
@@ -303,7 +315,7 @@ queries that already run in tens of milliseconds. They earn their keep at higher
 than they do today — kept because the write cost of an extra B-tree on a table this size is
 negligible and the queries they serve (member history lookups, status worklists,
 per-manufacturer listings) are exactly the "wide range of business use cases" the brief asks
-the schema to anticipate, not just the two queries in Section 6.
+the schema to anticipate, not just the two required queries in Section 6.
 
 Two indexes were measured with `EXPLAIN (ANALYZE, BUFFERS)` against the seeded data, and the
 outcome for each was decided by that measurement rather than by intuition — full detail in
@@ -331,13 +343,17 @@ outcome for each was decided by that measurement rather than by intuition — fu
   hits, not disk reads; wall-clock time is the signal that matters, and it favours keeping the
   index.
 
-## 6. The two required queries
+## 6. The queries
 
-Full `EXPLAIN (ANALYZE, BUFFERS)` output, both plans in full, and the verification/reconciliation
-checks are in [`queries/RESULTS.md`](queries/RESULTS.md). Both queries below were re-run
-against a freshly built container during this task; output matched `RESULTS.md` exactly.
+Sections 6.1 and 6.2 are the two the brief requires. Section 6.3 is one further query, included
+because the brief also asks the database to serve "a wide range of business use cases" — it is
+labelled as beyond the requirement, not as a third requirement.
 
-### Query 1 — top 10 members by spending
+Full `EXPLAIN (ANALYZE, BUFFERS)` output, both required plans in full, and the
+verification/reconciliation checks are in [`queries/RESULTS.md`](queries/RESULTS.md). All three
+queries below were re-run against a freshly built container; output matched `RESULTS.md` exactly.
+
+### 6.1 Query 1 — top 10 members by spending *(required)*
 
 [`queries/01_top_10_members_by_spending.sql`](queries/01_top_10_members_by_spending.sql)
 
@@ -396,7 +412,7 @@ plan shape or make this one look more deliberate than it is — the plan shown i
 cost-based planner picked on its own against real statistics (`ANALYZE` was run before every
 measurement in `RESULTS.md`).
 
-### Query 2 — top 3 most frequently bought items
+### 6.2 Query 2 — top 3 most frequently bought items *(required)*
 
 [`queries/02_top_3_most_frequently_bought_items.sql`](queries/02_top_3_most_frequently_bought_items.sql)
 
@@ -435,6 +451,42 @@ instead of hidden.
 The plan is a Nested Loop over `items` (200 rows, via `items_pkey`) probing
 `idx_transaction_items_item_id` per item, feeding an Incremental Sort and a
 `GroupAggregate` — see Section 5 for why that index is kept and what it actually buys.
+
+### 6.3 Query 3 — price-change impact on demand *(beyond the brief's two)*
+
+[`queries/03_price_change_impact.sql`](queries/03_price_change_impact.sql)
+
+The brief asks for two queries and, separately, for a schema that serves a wide range of business
+use cases. This query exists to show what that second instruction bought: it is the question the
+schema **could not answer at all** while price was a single mutable `items.cost` column, because
+an `UPDATE` destroyed the previous price and left nothing to compare against.
+
+For each of the 300 price changes in the catalogue, it compares units sold in the 90 days before
+against the 90 days after, counting completed transactions only:
+
+```
+ item_id |    sku    |        item_name     | old_price | new_price | price_change_pct | units_before | units_after | units_change_pct
+---------+-----------+----------------------+-----------+-----------+------------------+--------------+-------------+------------------
+     135 | SKU-00135 | Fable Camera 235     |    257.36 |    216.00 |            -16.1 |          171 |         285 |             66.7
+     143 | SKU-00143 | Vertex Kettle 243    |    442.43 |    498.91 |             12.8 |          158 |         261 |             65.2
+     115 | SKU-00115 | Fable Camera 215     |    351.75 |    393.96 |             12.0 |          187 |         286 |             52.9
+     182 | SKU-00182 | Nimbus Toaster 282   |     23.16 |     19.44 |            -16.1 |          188 |         286 |             52.1
+       6 | SKU-00006 | Halo Drill 106       |    178.51 |    149.82 |            -16.1 |          184 |         268 |             45.7
+```
+
+Two honest caveats, both recorded in [`assumptions.md`](../assumptions.md):
+
+- **The demand response here is not a real elasticity signal.** The seed's transaction volumes are
+  random and independent of price, so a price cut and a demand rise co-occurring above is
+  coincidence, not causation. What the query demonstrates is that the *question is now
+  answerable* — the data to ask it exists. Real elasticity needs real sales behaviour.
+- **The 90-day windows assume repricings are at least 180 days apart** (S2.26), otherwise one
+  order could fall in two windows and be counted twice. The seed's tightest gap is 182 days
+  12 hours — a 2.5-day margin — and this is assumed, not enforced in SQL.
+
+It is ordered by demand response rather than by price-change magnitude: the seed draws from a
+small fixed set of multipliers, so ranking by price change returned twenty rows that all showed
+the same percentage and hid the very variable the query is named for.
 
 ## 7. Seed data
 
@@ -491,7 +543,31 @@ price `v_items_current` sells that item for today, and 0 of 180,504 differ from 
 
 **FK `RESTRICT` proof.** Shown in full in Section 4: `DELETE FROM items WHERE item_id = 50`
 (a retired item with transaction history) is rejected by the database with a foreign-key
-violation, not silently allowed or cascaded.
+violation, not silently allowed or cascaded. Two constraints protect that row and Section 4
+shows both firing in turn — `item_prices_item_id_fkey` first, then
+`transaction_items_item_id_fkey` once the price rows are cleared.
+
+**No regression from moving price out of `items`.** Dropping `items.cost` is the kind of change
+that breaks things far from where it happened, so the blast radius was checked explicitly against
+a clean rebuild rather than assumed:
+
+| Check | Result |
+|---|---|
+| Schema objects | 6 tables, 3 views; `items` has no `cost` column; all 5 named indexes present |
+| Row counts | 40 manufacturers · 200 items · 500 item prices · 706 members · 60,000 transactions · 180,504 line items |
+| Pre-existing views | `v_transaction_totals` and `v_member_profile` both still return correct rows — neither ever referenced `items.cost` |
+| Brief's four item attributes | all four resolve together in `v_items_current` |
+| Brief's four transaction attributes | all four resolve together in `v_transaction_totals` |
+| Required queries | Query 1 re-measured; Query 2 output byte-identical to `queries/RESULTS.md` |
+| Data integrity | 0 mispriced line items, 0 unpriced items, 0 line items outside a covering interval |
+| Design 1 grants | Logistics and Analytics keep every pre-existing grant; Logistics' weight access is untouched (weight never lived on the moved column) |
+| Design 1 proof suite | `32 passed`, exit 0 |
+
+Logistics is the team most worth checking here, because the brief scopes it to "the weight of the
+total items bought". Weight was never the column that moved: it remains on `items.weight_kg`, is
+snapshotted on `transaction_items.unit_weight_kg`, and is summed in
+`v_transaction_totals.total_items_weight_kg`. Logistics is therefore unaffected, and is
+deliberately granted nothing on `item_prices` or `v_items_current` — price is not weight.
 
 **Determinism checksum.** Reproducible by anyone with Docker:
 

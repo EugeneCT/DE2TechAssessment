@@ -43,14 +43,18 @@ statement to change who has access.
 | `logistics_role` | `manufacturers`, `items`, `transactions`, `transaction_items` | `SELECT` | "Get the sales details" |
 | `logistics_role` | `v_transaction_totals` | `SELECT` | "…particularly the weight of the total items bought" |
 | `logistics_role` | `transactions` | `UPDATE (status, completed_at)` | "Update the table for completed transactions" |
+| `logistics_role` | `item_prices`, `v_items_current` | *(none)* | Their stated need is weight, and price is not weight — see §4 |
 | `analytics_role` | `manufacturers`, `items`, `transactions`, `transaction_items` | `SELECT` | "Perform analysis on the sales…" |
 | `analytics_role` | `v_transaction_totals` | `SELECT` | Sales-side analysis |
 | `analytics_role` | `v_member_profile` (new view) | `SELECT` | "…and membership status"; contact details and birth date withheld |
+| `analytics_role` | `item_prices`, `v_items_current` | `SELECT` | Price-over-time analysis; the reason the table exists |
 | `analytics_role` | `members` | *(none)* | No column, no row, no privilege of any kind |
 | `sales_role` | `items` | `INSERT` | "Update database with new items" |
 | `sales_role` | `items` | `UPDATE (is_active, discontinued_at)` | "Remove old items from database" (soft delete) |
 | `sales_role` | `items` | `SELECT (item_id, sku, item_name, is_active, discontinued_at)` | Lets the `UPDATE`'s `WHERE` clause resolve — see §4 |
 | `sales_role` | `items` | *(no `DELETE`)* | Would fail on every item with sales history — see §4 |
+| `sales_role` | `item_prices` | `INSERT` | Price lives here, not on `items`, so a new item is unsellable without it — see §4 |
+| `sales_role` | `item_prices` | *(no `SELECT`, no `UPDATE`, no `DELETE`)* | Makes prices write-once — see §4 |
 | `sales_role` | everything else | *(none)* | Sales' stated needs are scoped to the catalogue only |
 | `logistics_role`, `analytics_role` | future tables in `public`, created by `sales_admin` | `SELECT` (via `ALTER DEFAULT PRIVILEGES`) | A table added later doesn't silently sit outside the scheme |
 | `PUBLIC` | `SCHEMA public`, `DATABASE sales` | *(all revoked)* | Nobody gets anything by default |
@@ -129,6 +133,42 @@ false WHERE sku = '…'` failed with `permission denied for table items` until a
 it's retiring — `item_id`, `sku`, `item_name` to find the row, `is_active`, `discontinued_at`
 to see its current state — deliberately excluding `weight_kg` and `manufacturer_id`, neither
 of which "remove old items" needs to read.
+
+### Prices are write-once, and two independent mechanisms say so
+
+Catalogue price lives in `item_prices` — one row per validity interval — rather than in a
+mutable column on `items`. Sales must be able to price a *new* item, or it could not create a
+sellable one at all, so it holds `INSERT`. It holds nothing else, and the effect is that **no
+team can change an existing price**:
+
+| Attempt as `sales_svc` | Refused by | SQLSTATE |
+|---|---|---|
+| `UPDATE item_prices SET unit_price = …` | the grant matrix — no `UPDATE` was granted | `42501` |
+| `INSERT` a second interval overlapping the open one (i.e. a reprice) | the `EXCLUDE USING gist` constraint in the schema | `23P01` |
+
+The second row is the interesting one: Sales *passes* the privilege check, because it genuinely
+holds `INSERT`. PostgreSQL evaluates ACLs before constraints, so the statement is stopped by the
+schema rather than by the grant — which means the write-once property does not depend on the
+grant matrix being right. Two independent mechanisms enforce one policy, and
+`test_sales_reprice_and_update_denied_for_different_reasons` asserts both SQLSTATEs separately
+so the suite fails if they ever collapse into one.
+
+Sales gets no `SELECT` on `item_prices`: an `INSERT` has no `WHERE` clause to resolve, so unlike
+the `items` case above, no read privilege is required.
+
+The brief names no pricing function among its three teams, so repricing is left as an owner
+operation rather than modelled as a fourth role.
+
+### Logistics is denied price, deliberately
+
+`item_prices` and `v_items_current` are the one place the `ALTER DEFAULT PRIVILEGES` rule below
+does *not* reach Logistics — and that is intentional, not an oversight of the default. Both
+objects are created in `01_schema.sql`, which runs *before* `04_roles.sql`, so they were never
+"future" tables and the default grant never applied to them. Withholding them is the
+least-privilege reading of the brief: Logistics is scoped to "the weight of the total items
+bought", and weight never moved — it is still `items.weight_kg`, still snapshotted on
+`transaction_items.unit_weight_kg`, still summed in `v_transaction_totals.total_items_weight_kg`.
+Price is not weight, so Logistics does not get it, and the suite proves the denial on both objects.
 
 ### Sequences: checked, and correctly absent
 
