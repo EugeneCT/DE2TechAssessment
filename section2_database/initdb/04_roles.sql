@@ -177,11 +177,13 @@ GRANT SELECT (item_id, sku, item_name, is_active, discontinued_at)
 -- its WHERE), no read privilege is required here.
 --
 -- No UPDATE and no DELETE. Combined with the EXCLUDE constraint in 01_schema.sql,
--- this makes prices write-once for every team: the open interval overlaps any new
--- interval, so even holding INSERT, a repricing attempt is rejected with 23P01
--- before privileges are even considered. The brief names no pricing function among
--- its three teams, so repricing is an owner operation and is left out of the role
--- model entirely (assumptions.md S2.24).
+-- this makes prices write-once without relying on withholding a privilege:
+-- sales_role holds INSERT (above), so a repricing attempt passes the ACL check
+-- every time -- Postgres evaluates privileges before it evaluates constraints,
+-- not the other way round -- and is stopped instead by the exclusion constraint
+-- itself, which rejects the second overlapping interval with 23P01. The brief
+-- names no pricing function among its three teams, so repricing is an owner
+-- operation and is left out of the role model entirely.
 GRANT INSERT ON item_prices TO sales_role;
 
 -- Analytics reads price history -- this is the table's whole purpose.
@@ -192,10 +194,12 @@ GRANT SELECT ON v_items_current TO analytics_role;
 -- privileges set further down this file. Their stated need is "the weight of the
 -- total items bought"; weight is on items, which they already read. Price is not
 -- weight, so the least-privilege position is to withhold it -- including through
--- v_items_current, which would otherwise expose it. item_prices is created in
--- 01_schema.sql, before this file runs, so it is not a "future" table and the
--- ALTER DEFAULT PRIVILEGES below does not reach it; the omission here is what
--- makes the denial real, and tests/test_access.py proves it.
+-- v_items_current, which would otherwise expose it. Both item_prices and
+-- v_items_current are created in 01_schema.sql, before this file runs, so neither
+-- is a "future" table -- the ALTER DEFAULT PRIVILEGES block below (whose ON
+-- TABLES clause also covers views) never reaches either object. The omission
+-- above is what makes the denial real: no GRANT of any kind exists for
+-- logistics_role on either object.
 
 -- =============================================================================
 -- Default privileges for future tables (S3.5) -- the part usually missed. A
