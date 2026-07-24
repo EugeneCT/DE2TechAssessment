@@ -1,16 +1,25 @@
-FROM python:3.14-slim
+# Runs the pipeline's pytest suite in a clean image.
+#
+# PYTHON_VERSION is a build arg so CI can prove the `requires-python = ">=3.11"`
+# floor declared in pyproject.toml across every supported interpreter, rather
+# than testing one version and claiming four.
+ARG PYTHON_VERSION=3.14
+FROM python:${PYTHON_VERSION}-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /workspace/section1_data_pipeline
 
-COPY section1_data_pipeline/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
-
+# Dependencies come from pyproject's `dev` extra -- the single source of truth for
+# the runtime pins and the test tooling alike. A separate requirements.txt
+# pinning the same packages could drift from pyproject, and this image would then
+# verify different versions than `pip install -e .` gives a developer locally.
+# Package metadata and sources are copied before the tests so this layer stays
+# cached across test-only edits.
 COPY section1_data_pipeline/pyproject.toml .
 COPY section1_data_pipeline/src/ src/
-RUN pip install --no-cache-dir --no-deps -e .
+RUN pip install --no-cache-dir -e ".[dev]"
 
 COPY section1_data_pipeline/tests/ tests/
 COPY applications_dataset_1.csv applications_dataset_2.csv /workspace/

@@ -1,5 +1,0 @@
-# Pinned — these exact versions were verified to install on Python 3.14.3.
-polars==1.43.0
-email-validator==2.3.0
-nameparser==1.4.0
-pytest>=8,<9

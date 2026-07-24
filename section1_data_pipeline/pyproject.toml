@@ -5,6 +5,13 @@ description = "Hourly membership application processing pipeline"
 requires-python = ">=3.11"
 dependencies = ["polars==1.43.0", "email-validator==2.3.0", "nameparser==1.4.0"]
 
+# Test and lint tooling lives here, not in a separate requirements.txt, so the
+# runtime pins above have exactly one home. A second file pinning the same three
+# packages could drift from this one, and the Docker test image would then verify
+# a different set of versions than `pip install -e .` produces locally.
+[project.optional-dependencies]
+dev = ["pytest>=8,<9", "ruff==0.16.0", "mypy==2.3.0"]
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
