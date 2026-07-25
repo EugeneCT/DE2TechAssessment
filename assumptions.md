@@ -23,6 +23,7 @@ code does. *Evidence* is why. *If wrong* is the honest consequence. *Verify* rep
 | [A10](#a10--nameless-rows-are-routed-not-discarded) | Nameless rows are routed, not discarded | Decided |
 | [A11](#a11--scheduling-and-batch-size) | Scheduling and batch size | Decided |
 | [A12](#a12--how-files-are-picked-up-and-what-we-assume-about-their-names) | How files are picked up; no naming convention assumed | Decided — completeness assumed, dedup closed |
+| [A13](#a13--data-volume-velocity-and-the-single-node-choice) | Data volume/velocity; single-node, not distributed | Decided — the data is small, measured |
 | [S2](#section-2--as-built) | Section 2 schema | Decided — as built and verified |
 | [S3.D1](#design-1--database-access-strategy) | Section 3, Design 1 — database access strategy | Decided — roles applied and proven against a running database |
 | [S3.D2](#design-2--cloud-architecture) | Section 3, Design 2 — cloud architecture | Decided — Terraform validated, never applied |
@@ -463,6 +464,55 @@ so a partial file is recorded as legitimately processed and would be skipped if 
 version were later re-dropped under a new batch id. That is the sharpest consequence of the
 completeness assumption above, and the reason the right fix is a producer contract rather than a
 consumer-side timer.
+
+---
+
+### A13 · Data volume, velocity, and the single-node choice
+
+**Ambiguity.** The brief fixes the *cadence* (hourly) and the *shape* (a varying number of CSVs
+per drop) but says nothing about *how much* data arrives — no rows per batch, no file sizes, no
+peak velocity. The only sizing signal is the domain: membership sign-ups for one e-commerce
+company's website.
+
+**Decision.** The pipeline is single-node and in-memory. One polars process reads a whole batch
+into a DataFrame, transforms it, and writes it out; Airflow schedules and sequences the run but
+does not parallelise the transform across workers. No distributed engine (Spark, Dask, Beam), no
+partitioning, no cluster. This is a deliberate reading of the data as *small* — small enough that
+one machine's RAM and one core's wall-clock are never the bottleneck.
+
+**Evidence.** Measured: the two supplied datasets are **296 KB for 4,999 rows — about 61 bytes
+per row**. The in-memory working set is a few MB even with every derived column. The domain caps
+velocity far below the ceiling: hourly human sign-ups for a single company do not produce batches
+a single node cannot hold. At this row size a batch would need **~17.7 million rows to reach a
+1 GB in-memory footprint — roughly 3,500× the supplied volume** — before RAM is even a question.
+
+**If wrong** — the escalation path, in the order a real system climbs it, each rung deferred
+because the data does not yet warrant it:
+
+| If a batch grew… | The fix, in order | New infrastructure? |
+|---|---|---|
+| Larger than comfortable in RAM | polars' lazy/streaming engine (`scan_csv` + streaming collect), which spills to disk instead of holding the batch in memory | None — a code change in the same process |
+| Larger than one node's hourly wall-clock budget | partition the drop folder, fan the batches out across Airflow mapped tasks | None — still one node per partition |
+| A *single* batch exceeding one machine | a distributed engine (Spark, or Beam on Dataflow) | A cluster — the first genuinely new layer |
+
+The design stops at the first rung on purpose. Building the third now would be speculative
+infrastructure for data 3,500× too small to need it, and every rung above adds operational surface
+— a cluster to run, tune, and pay for — that buys nothing at the observed scale. [A11](#a11--scheduling-and-batch-size)
+records the same ceiling from the scheduling side; this entry is the assumption underneath it.
+
+**Also considered — duckdb.** It does not change the picture. duckdb is a lateral move from
+polars: both are single-node, columnar, in-process engines, so it adds no scale headroom, and it
+would trade polars' clean handoff to the Python libraries the transforms genuinely need —
+`nameparser`, `email-validator`, SHA-256 hashing are row-level Python, not SQL — for SQL that
+cannot express them without calling back into Python anyway. Recorded so the omission is legibly a
+choice, not an oversight.
+
+**Verify.**
+```bash
+ls -l applications_dataset_*.csv          # ~296 KB total
+wc -l applications_dataset_*.csv          # 4,999 data rows + 2 headers
+python3 -c "import os; b=sum(os.path.getsize(f'applications_dataset_{i}.csv') for i in (1,2)); print(f'{b/4999:.0f} B/row; ~{1024**3/(b/4999):,.0f} rows to a 1 GB batch')"
+```
 
 ---
 
