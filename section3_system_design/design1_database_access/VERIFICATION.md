@@ -34,7 +34,7 @@ and fixtures restore the transaction changed by Logistics and remove temporary i
 ## Reading the two non-obvious lines
 
 **`Analytics UPDATEs the membership-status view -- ERROR: permission denied for view
-v_member_profile`.** `v_member_profile` is a plain single-table view with no `INSTEAD OF`
+v_member_profile`.** `v_member_profile` is a single-table view with no `INSTEAD OF`
 triggers, so Postgres's automatically-updatable-view machinery would normally translate an
 `UPDATE` on it into an `UPDATE` on `members`. That machinery is never reached here: the
 privilege check on the view itself (Analytics holds `SELECT` only, no `UPDATE`) fires first,

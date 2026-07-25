@@ -167,7 +167,7 @@ ALLOWED_CASES = [
         AccessCase(
             "analytics_svc",
             "analytics_svc_dev_only",
-            "SELECT membership_id, status FROM v_member_profile LIMIT 5;",
+            "SELECT member_id, age, status FROM v_member_profile LIMIT 5;",
         ),
         id="analytics-reads-member-profile",
     ),

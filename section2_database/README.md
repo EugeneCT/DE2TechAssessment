@@ -131,11 +131,13 @@ docker compose down -v         # if started with docker compose (drops the named
 
 ## 3. Schema
 
-The exported ERD below provides an immediate overview of the six tables, their relationships,
-the temporal price model and the three read views. See
-[`docs/er-diagram.md`](docs/er-diagram.md) for the source-controlled Mermaid version and the
-reasoning behind three structural choices. Full DDL:
-[`initdb/01_schema.sql`](initdb/01_schema.sql).
+The ERD below is exported from the live database, so it shows every object as it actually
+stands: the six base tables with their columns and relationships, the temporal price model
+(`items` + `item_prices` with its `valid_period`), and all three read views drawn as entities —
+`v_transaction_totals`, `v_items_current`, and `v_member_profile` (whose columns are
+`member_id`, `age`, `above_18`, `status`, `joined_at` — no name, contact detail or `membership_id`;
+see Section 3, Design 1). [`docs/er-diagram.md`](docs/er-diagram.md) records the reasoning behind
+the schema's structural choices. Full DDL: [`initdb/01_schema.sql`](initdb/01_schema.sql).
 
 ![Section 2 sales database entity-relationship diagram](ERD.png)
 
@@ -149,7 +151,7 @@ reasoning behind three structural choices. Full DDL:
 | `transaction_items` | Line items — one row per (transaction, item) | `unit_price`/`unit_weight_kg` are snapshotted at sale time; `line_price`/`line_weight_kg` are `GENERATED ALWAYS ... STORED` from `quantity * unit_*` |
 | `v_transaction_totals` (view) | Per-transaction `total_items_price` / `total_items_weight_kg`, computed live | `LEFT JOIN` + `COALESCE(..., 0)`, so a transaction with zero line items still appears, with zero totals, instead of vanishing from the view |
 | `v_items_current` (view) | Current catalogue price per item — the open `item_prices` interval | `INNER JOIN` to `item_prices` where `upper(valid_period) IS NULL`; an item with no open price row is not sellable and correctly does not appear |
-| `v_member_profile` (view) | Analytics' reduced-disclosure membership view (Section 3 design) | Withholds `email`, `mobile_no`, `date_of_birth`; retains `first_name`/`last_name` — data minimisation, not anonymisation |
+| `v_member_profile` (view) | Analytics' reduced-disclosure membership view (Section 3 design) | Exposes no direct identifier: no name, `email`, `mobile_no`, `date_of_birth` or `membership_id` (which encodes the surname). Only `member_id`, derived `age` (as of 2026-07-23), `above_18`, `status`, `joined_at`. Pseudonymisation, not formal anonymity |
 
 ## 4. Design decisions
 

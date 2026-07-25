@@ -1,94 +1,27 @@
-# Section 2 — Entity-Relationship Diagram
+# Section 2 — Entity-Relationship Model
 
-Source of truth for this diagram is `section2_database/initdb/01_schema.sql`. If the two
-ever disagree, the DDL is right and this file is stale.
+The rendered diagram is [`ERD.png`](../ERD.png), embedded in the Section 2 README — an export
+taken from the live database, so it shows every object as it stands: the six base tables with
+their columns and relationships, and all three read views (`v_transaction_totals`,
+`v_items_current`, `v_member_profile`) drawn as entities. This file records the reasoning behind
+the schema's structural choices; read it alongside that image.
 
-```mermaid
-erDiagram
-    MANUFACTURERS ||--o{ ITEMS : "manufactures"
-    MEMBERS ||--o{ TRANSACTIONS : "places"
-    TRANSACTIONS ||--|{ TRANSACTION_ITEMS : "contains (at least one)"
-    ITEMS ||--o{ TRANSACTION_ITEMS : "appears in"
-    ITEMS ||--|{ ITEM_PRICES : "priced over time by"
+Source of truth for the schema is `section2_database/initdb/01_schema.sql`. If the image or these
+notes ever disagree with it, the DDL is right and this file is stale.
 
-    MANUFACTURERS {
-        bigint manufacturer_id PK
-        text manufacturer_name UK
-        timestamptz created_at
-    }
+Two relationships carry an "at least one" invariant that neither the diagram nor, cheaply, the
+database enforces: a transaction is meant to have at least one line item, and an item at least
+one price row. Postgres has no cheap way to require a minimum child count, so both are intended
+invariants rather than guarantees the database would refuse to violate. They differ in how the
+invariant is upheld:
 
-    MEMBERS {
-        bigint member_id PK
-        text membership_id "business key, non-unique, indexed"
-        text first_name
-        text last_name
-        text email UK
-        date date_of_birth
-        text mobile_no "8 digits, CHECK"
-        boolean above_18
-        text status "CHECK active|inactive|suspended"
-        timestamptz joined_at
-        timestamptz created_at
-    }
-
-    ITEMS {
-        bigint item_id PK
-        text sku UK "catalogue natural key"
-        text item_name
-        bigint manufacturer_id FK
-        numeric weight_kg "current catalogue weight, snapshotted at sale"
-        boolean is_active "soft delete flag"
-        timestamptz discontinued_at
-    }
-
-    ITEM_PRICES {
-        bigint item_price_id PK
-        bigint item_id FK
-        numeric unit_price "price in force during valid_period"
-        tstzrange valid_period "EXCLUDE prevents overlap; open upper bound = current"
-    }
-
-    TRANSACTIONS {
-        bigint transaction_id PK
-        bigint member_id FK
-        text status "CHECK pending|completed|cancelled|refunded"
-        timestamptz transacted_at
-        timestamptz completed_at
-    }
-
-    TRANSACTION_ITEMS {
-        bigint transaction_item_id PK
-        bigint transaction_id FK "UK with item_id"
-        bigint item_id FK "UK with transaction_id"
-        int quantity
-        numeric unit_price "snapshot at sale"
-        numeric unit_weight_kg "snapshot at sale"
-        numeric line_price "generated: quantity times unit_price"
-        numeric line_weight_kg "generated: quantity times unit_weight_kg"
-    }
-```
-
-This fenced `mermaid` block remains the source-controlled diagram because it renders natively
-in GitHub and can be reviewed as text. A separately exported
-[`ERD.png`](../ERD.png) is embedded in the Section 2 README for immediate viewing; when the DDL
-changes, both representations must be updated together. The Mermaid source was also rendered
-locally with `@mermaid-js/mermaid-cli` during this task to confirm that it parses cleanly.
-
-Two relationships are asymmetric on purpose: `TRANSACTIONS ||--|{ TRANSACTION_ITEMS` and
-`ITEMS ||--|{ ITEM_PRICES` are one-to-**at-least-one** (`|{`), not one-to-zero-or-more (`o{`)
-like the other three. Neither "at least one" is a database constraint — Postgres has no cheap
-way to enforce a minimum child count — so both `|{` document an intended invariant, not a
-guarantee the database itself would refuse to violate. They differ in how the invariant is
-upheld:
-
-- A transaction with no line items describes nothing that was bought — it isn't a valid
-  resting state for the model, only a transient one while a checkout is mid-write. Enforcing
-  it at the constraint level needs a deferred check (the parent row and its first line item are
-  not inserted atomically otherwise), which is more machinery than a seed-and-report take-home
-  warrants.
-- An item with no price row is likewise representable, but the seed's build-time assertion
-  fails the init if any item is unpriced, and `v_items_current` INNER-JOINs `item_prices`, so
-  an unpriced item is silently omitted from the catalogue rather than shown at a wrong price
+- A transaction with no line items describes nothing that was bought — it isn't a valid resting
+  state for the model, only a transient one while a checkout is mid-write. Enforcing it at the
+  constraint level needs a deferred check (the parent row and its first line item are not inserted
+  atomically otherwise), which is more machinery than a seed-and-report take-home warrants.
+- An item with no price row is likewise representable, but the seed's build-time assertion fails
+  the init if any item is unpriced, and `v_items_current` INNER-JOINs `item_prices`, so an
+  unpriced item is silently omitted from the catalogue rather than shown at a wrong price
   (assumptions.md S2.25). The failure mode is fail-safe, so the missing constraint is affordable.
 
 ## Reading the diagram

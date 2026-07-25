@@ -54,24 +54,38 @@ GRANT USAGE ON SCHEMA public TO logistics_role, analytics_role, sales_role;
 
 -- =============================================================================
 -- Analytics' reduced-disclosure membership view (S3.3). Created before it is
--- granted on. Withholds the direct contact details and date of birth --
--- email, mobile_no and date_of_birth are deliberately not selected.
+-- granted on. Withholds every direct contact detail and the raw date of birth:
+-- email, mobile_no and date_of_birth are deliberately not selected, and neither
+-- first_name nor last_name is selected either.
 --
--- NOT "PII-free": first_name and last_name are personal data and remain. They
--- are retained because membership_id is <last_name>_<hash> by the brief's own
--- construction, so the surname is recoverable from the business identifier
--- whatever this view does. Dropping last_name while keeping membership_id would
--- be theatre. The honest claim is minimisation of contact details and birth
--- date, not anonymity.
+-- Instead of date_of_birth the view exposes AGE in completed years, computed as
+-- of a fixed as-of date (2026-07-23, the members' joined_at / seed anchor). It
+-- is deliberately not age(now(), ...): a now()-based age would make this view
+-- non-deterministic, returning different numbers each day it is queried. A fixed
+-- reference keeps the view reproducible and lets an analyst band by age group
+-- without ever seeing a birthday.
+--
+-- No direct identifier is exposed. first_name and last_name are not selected,
+-- and membership_id is not selected either -- deliberately, because it is
+-- <last_name>_<hash> by the brief's construction, so exposing it would leak the
+-- surname. With it gone, no column in this view carries a name, and the surname
+-- is not recoverable from anything the view returns.
+--
+-- What remains is member_id (a pseudonymous surrogate that maps back to a person
+-- only through the members base table, which Analytics cannot read) plus age and
+-- status. member_id and age are quasi-identifiers, so this is strong
+-- pseudonymisation, still short of formal anonymisation -- the view is therefore
+-- NOT claimed as "PII-free". But no direct identifier, and specifically no name,
+-- leaves it. Analytics joins to transactions on member_id, so dropping
+-- membership_id costs nothing operationally.
+--
 -- Analytics gets no privilege of any kind on the members base table itself: the
 -- view is the *only* path to membership data, not a convenience alongside it.
 -- =============================================================================
 CREATE VIEW v_member_profile AS
 SELECT
     member_id,
-    membership_id,
-    first_name,
-    last_name,
+    EXTRACT(YEAR FROM age(DATE '2026-07-23', date_of_birth))::int AS age,
     above_18,
     status,
     joined_at
@@ -79,10 +93,11 @@ FROM members;
 
 COMMENT ON VIEW v_member_profile IS
     'Reduced-disclosure membership view for Analytics (S3.3, brief: "membership '
-    'status"). Withholds email, mobile_no and date_of_birth on purpose -- status '
-    'analysis never needs a contact detail. Names remain and are personal data: '
-    'membership_id embeds the surname by construction, so this view is data '
-    'minimisation, not anonymisation.';
+    'status"). Exposes no direct identifier: no name, no email, no mobile_no, no '
+    'raw date_of_birth, and not membership_id (which is <last_name>_<hash> and '
+    'would leak the surname). Gives age in completed years as of a fixed date '
+    '(2026-07-23) for age-group analysis. member_id and age remain '
+    'quasi-identifiers, so this is pseudonymisation, not formal anonymity.';
 
 -- =============================================================================
 -- Logistics

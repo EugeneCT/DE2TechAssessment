@@ -46,7 +46,7 @@ statement to change who has access.
 | `logistics_role` | `item_prices`, `v_items_current` | *(none)* | Their stated need is weight, and price is not weight — see §4 |
 | `analytics_role` | `manufacturers`, `items`, `transactions`, `transaction_items` | `SELECT` | "Perform analysis on the sales…" |
 | `analytics_role` | `v_transaction_totals` | `SELECT` | Sales-side analysis |
-| `analytics_role` | `v_member_profile` (new view) | `SELECT` | "…and membership status"; contact details and birth date withheld |
+| `analytics_role` | `v_member_profile` (new view) | `SELECT` | "…and membership status"; no name, email, mobile, raw birthday or `membership_id` — only `member_id`, derived `age`, `above_18`, `status`, `joined_at` |
 | `analytics_role` | `item_prices`, `v_items_current` | `SELECT` | Price-over-time analysis; the reason the table exists |
 | `analytics_role` | `members` | *(none)* | No column, no row, no privilege of any kind |
 | `sales_role` | `items` | `INSERT` | "Update database with new items" |
@@ -82,7 +82,9 @@ Section 2 one):
 
 ```sql
 CREATE VIEW v_member_profile AS
-SELECT member_id, membership_id, first_name, last_name, above_18, status, joined_at
+SELECT member_id,
+       EXTRACT(YEAR FROM age(DATE '2026-07-23', date_of_birth))::int AS age,
+       above_18, status, joined_at
 FROM members;
 ```
 
@@ -96,13 +98,26 @@ any kind to partially satisfy.
 person, so there is nothing a view would need to hide. Only the members-facing path is
 view-only.
 
-**This view is data minimisation, not anonymisation, and is deliberately not described as
-"PII-free".** `first_name` and `last_name` remain in it, and names are personal data. They are
-retained because `membership_id` is `<last_name>_<hash>` by the brief's own construction, so the
-surname is recoverable from the business identifier regardless of what the view selects —
-dropping `last_name` while keeping `membership_id` would be theatre rather than protection. What
-the view genuinely achieves is withholding the direct contact details and the date of birth,
-which is what "membership status" analysis actually has no need of.
+The view withholds every direct contact detail (`email`, `mobile_no`), both name columns
+(`first_name`, `last_name`), and the raw `date_of_birth`. In place of the birthday it exposes
+**`age`** in completed years, computed as of a fixed date (`2026-07-23`, the members'
+`joined_at` / seed anchor) rather than `now()`, so the column is deterministic and lets an
+analyst band by age group without ever seeing a birthday.
+
+**No direct identifier reaches Analytics through this view — and specifically no name.**
+`first_name`, `last_name`, `email`, `mobile_no` and the raw `date_of_birth` are all unselected,
+and so is `membership_id`: because it is `<last_name>_<hash>` by the brief's construction,
+exposing it would leak the surname the name-column removal is meant to protect. With it gone, no
+column returns a name and the surname is not recoverable from anything the view exposes.
+`membership_id` was safe to drop because Analytics joins to `transactions` on the surrogate
+`member_id`, not on the business key.
+
+**It is still not described as "PII-free", deliberately.** What remains — `member_id` and `age` —
+are quasi-identifiers: `member_id` is a pseudonym that maps back to a person only through the
+`members` base table, which Analytics cannot read, and age narrows a population. So this is strong
+pseudonymisation, not formal anonymisation, and the docs say exactly that rather than overclaiming.
+The honest, verifiable statement is narrower and true: no direct identifier, and no name, leaves
+the view.
 
 ### Sales retires items with `UPDATE`, never `DELETE`
 
