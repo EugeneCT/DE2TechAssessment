@@ -324,6 +324,31 @@ surrogate primary key (an auto-incrementing `member_id`) and stores
 `membership_id` as a plain, non-unique, indexed attribute, not the key itself
 (confirmed there — 706 members, 705 distinct `membership_id` values).
 
+### 5.6 The data is small: single-node, in-memory processing
+
+The brief fixes the cadence (hourly) and the shape (a varying number of CSVs per
+drop) but says nothing about volume, intensity, or velocity. The design reads the
+data as small and processes each batch on a single node, entirely in memory: one
+polars process reads the whole batch into a DataFrame, transforms it, and writes
+it out. There is no distributed engine (Spark, Dask, Beam), no partitioning, and
+no streaming.
+
+This is measured, not assumed. The two supplied datasets are **296 KB for 4,999
+rows — about 61 bytes per row** — so the in-memory working set is a few MB even
+with every derived column. Hourly human sign-ups for a single company do not
+produce batches a single machine cannot hold; at this row size a batch would need
+roughly **17.7 million rows (about 3,500× the supplied volume)** to reach a 1 GB
+in-memory footprint before RAM is even a question.
+
+Not using a distributed engine is therefore a deliberate choice, not an oversight,
+and the escalation path is recorded rather than built: if a batch outgrew one
+machine's RAM, polars' streaming engine (which spills to disk) is the first step;
+if it outgrew one node's hourly wall-clock budget, partitioning the drop folder
+across Airflow mapped tasks is the second; a distributed engine is warranted only
+when a single batch exceeds one machine. Each rung is deferred until the data
+warrants it. See **A13** in [`../assumptions.md`](../assumptions.md) for the full
+reasoning, including why duckdb was also weighed and set aside.
+
 ## 6. Output contract
 
 ### Successful (`data/successful/successful_<batch-id>.csv`)
